@@ -1,0 +1,17 @@
+{
+  "name": "virallens",
+  "private": true,
+  "packageManager": "pnpm@11.1.3",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @virallens/api --filter @virallens/web dev",
+    "start:local": "docker-compose up -d --wait && pnpm db:migrate && pnpm dev",
+    "build": "pnpm --filter @virallens/shared build && pnpm --filter @virallens/api build && pnpm --filter @virallens/web build",
+    "db:migrate": "pnpm --filter @virallens/api db:migrate",
+    "format": "biome format --write .",
+    "lint": "biome lint ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.0",
+    "typescript": "^5.9.3"
+  }
+}
