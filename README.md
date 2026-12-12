@@ -22,6 +22,8 @@ pnpm dev
 
 Install Docker Desktop with the Compose plugin, then copy `.env.example` to `.env`. After `pnpm install`, run `pnpm start:local` to start Postgres and MinIO, wait for Postgres health, apply the schema through the admin connection, and run the web and API apps.
 
+On Windows PowerShell, use `Copy-Item .env.example .env`. If PowerShell blocks the `pnpm.ps1` shim, run the equivalent commands through `pnpm.cmd`.
+
 Copy `.env.example` to `.env` and set a private random `SESSION_SECRET` plus `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. The OpenAI key powers embeddings and the Anthropic key powers grounded answers. The UI and account flows start without model keys, but document indexing and chat report a clear configuration error until keys are set. Never commit `.env` or provider credentials.
 
 ## Product decisions
