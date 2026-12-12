@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>ViralLens</title>
+  <rect width="64" height="64" rx="16" fill="#11130f" />
+  <path d="M18 17 28 45c1.3 3.6 6.7 3.6 8 0l10-28" fill="none" stroke="#c7ff6b" stroke-linecap="round" stroke-linejoin="round" stroke-width="7" />
+  <circle cx="47" cy="47" r="5" fill="#f5f7ef" />
+</svg>
