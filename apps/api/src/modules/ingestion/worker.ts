@@ -292,6 +292,8 @@ async function deleteObject({ documentId, ownerId, objectKey }: DeleteJob) {
 
 export async function startWorkers() {
   await boss.start();
+  await boss.createQueue("ingest-document");
+  await boss.createQueue("delete-document-object");
   await boss.work<IngestJob>(
     "ingest-document",
     { localConcurrency: 2 },

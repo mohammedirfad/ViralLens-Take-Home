@@ -5,9 +5,9 @@ ViralLens lets people upload private documents, ask questions about them, and in
 ## Stack and structure
 
 - `apps/web`: Next.js App Router, Tailwind CSS, Motion, React Query, React Hook Form.
-- `apps/api`: Express 5, TypeScript, PostgreSQL, pgvector, pg-boss, MinIO/S3.
+- `apps/api`: Express 5, TypeScript, PostgreSQL, pgvector, pg-boss, RustFS/S3.
 - `packages/shared`: shared Zod request contracts and API problem response types.
-- `infra/minio`: local private bucket CORS policy for browser multipart uploads.
+- The API creates the private object bucket and its browser upload CORS policy on startup.
 
 The app uses strict TypeScript, a centralized RFC 9457 error format, request IDs, redacted structured logs, Argon2id passwords, signed HTTP-only sessions, CSRF and Origin checks, rate limits, and owner-scoped database queries backed by PostgreSQL row-level security. Local API traffic uses a non-superuser database role; migrations use a separate admin connection.
 

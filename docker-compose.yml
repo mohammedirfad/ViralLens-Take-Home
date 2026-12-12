@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: virallens_admin
       POSTGRES_PASSWORD: virallens-admin-only
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
@@ -16,30 +16,28 @@ services:
       timeout: 5s
       retries: 15
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+  object-storage:
+    image: rustfs/rustfs:latest
+    command: ["/data"]
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: virallens-local
+      RUSTFS_SECRET_KEY: virallens-local-development-secret
     ports:
       - "9000:9000"
       - "9001:9001"
     volumes:
-      - minio_data:/data
-
-  minio-init:
-    image: minio/mc:latest
-    depends_on:
-      - minio
-    entrypoint: ["/bin/sh", "-c"]
-    volumes:
-      - ./infra/minio/cors.json:/cors.json:ro
-    command:
-      [
-        "until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done; mc mb --ignore-existing local/virallens-private; mc anonymous set none local/virallens-private; mc cors set local/virallens-private /cors.json",
-      ]
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/health/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
 
 volumes:
   postgres_data:
-  minio_data:
+  storage_data:
