@@ -18,6 +18,37 @@ const ai = () =>
 type IngestJob = { documentId: string; ownerId: string };
 type DeleteJob = { documentId: string; ownerId: string; objectKey: string };
 
+function getIngestionFailureMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  if (
+    message.startsWith("This PDF") ||
+    message.startsWith("We couldn't") ||
+    message.startsWith("Document indexing")
+  )
+    return message;
+
+  if (typeof error === "object" && error !== null) {
+    const providerError = error as {
+      code?: unknown;
+      status?: unknown;
+      error?: { code?: unknown };
+    };
+    const code = providerError.code ?? providerError.error?.code;
+    if (code === "credit_balance_exhausted" || code === "insufficient_quota")
+      return "Your OpenAI API account has no credits remaining. Add API credits, then upload this PDF again to index it.";
+    if (code === "invalid_api_key" || providerError.status === 401)
+      return "OpenAI rejected the API key. Check OPENAI_API_KEY in .env, then restart the API and upload this PDF again.";
+    if (code === "rate_limit_exceeded")
+      return "OpenAI is rate limiting embedding requests. Wait a few minutes, then upload this PDF again.";
+    if (providerError.status === 429)
+      return "OpenAI could not process the embedding request. Check your API usage limits and credits, then upload this PDF again.";
+    if (providerError.status === 403)
+      return "This OpenAI API project doesn't have permission to create embeddings. Check the project and model permissions.";
+  }
+
+  return "We couldn't process this PDF. Check that it opens correctly and try uploading it again.";
+}
+
 function splitPage(
   text: string,
   pageNumber: number,
@@ -248,13 +279,7 @@ async function ingest({ documentId, ownerId }: IngestJob) {
       "Document indexed",
     );
   } catch (error) {
-    const message =
-      error instanceof Error &&
-      (error.message.startsWith("This PDF") ||
-        error.message.startsWith("We couldn't") ||
-        error.message.startsWith("Document indexing"))
-        ? error.message
-        : "We couldn't process this PDF. Check that it opens correctly and try uploading it again.";
+    const message = getIngestionFailureMessage(error);
     await withUser(ownerId, (db) =>
       db
         .query(
