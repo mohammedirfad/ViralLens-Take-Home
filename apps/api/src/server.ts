@@ -17,10 +17,8 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { chatRouter } from "./modules/chat/chat.routes.js";
 import { documentsRouter } from "./modules/documents/documents.routes.js";
 import { startWorkers } from "./modules/ingestion/worker.js";
-import { ensureStorageBucket } from "./lib/storage.js";
 
 const app = express();
-await ensureStorageBucket();
 app.disable("x-powered-by");
 app.use(addRequestId);
 app.use(

@@ -41,16 +41,6 @@ export const beginUploadSchema = z.object({
 
 export const completeUploadSchema = z.object({
   uploadId: z.uuid(),
-  multipartUploadId: z.string().min(1).max(256),
-  parts: z
-    .array(
-      z.object({
-        partNumber: z.number().int().min(1).max(10000),
-        etag: z.string().min(1).max(256),
-      }),
-    )
-    .min(1)
-    .max(10000),
 });
 
 export const documentStatusSchema = z.enum([

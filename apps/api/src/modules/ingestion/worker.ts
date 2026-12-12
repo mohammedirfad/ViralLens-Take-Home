@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import OpenAI from "openai";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { Job } from "pg-boss";
@@ -7,7 +6,10 @@ import { env } from "../../config/env.js";
 import { withUser } from "../../db/pool.js";
 import { logger } from "../../lib/logger.js";
 import { boss } from "../../lib/queue.js";
-import { s3 } from "../../lib/storage.js";
+import {
+  deleteCloudinaryAsset,
+  downloadCloudinaryAsset,
+} from "../../lib/storage.js";
 
 const ai = () =>
   env.OPENAI_API_KEY
@@ -82,22 +84,15 @@ async function ingest({ documentId, ownerId }: IngestJob) {
       throw new Error(
         "Document indexing is unavailable because OPENAI_API_KEY is not configured.",
       );
-    const object = await s3.send(
-      new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: doc.object_key }),
-    );
-    if (!object.Body)
-      throw new Error(
-        "The uploaded file could not be read from private storage.",
-      );
-    if (
-      !object.ContentLength ||
-      object.ContentLength > env.MAX_UPLOAD_BYTES ||
-      object.ContentLength !== doc.byte_size
-    )
+    if (doc.byte_size > env.MAX_UPLOAD_BYTES)
       throw new Error(
         "The uploaded file size didn't match its upload details. Please upload it again.",
       );
-    const bytes = await object.Body.transformToByteArray();
+    const bytes = await downloadCloudinaryAsset(doc.object_key);
+    if (bytes.byteLength !== doc.byte_size)
+      throw new Error(
+        "The uploaded file size didn't match its upload details. Please upload it again.",
+      );
     if (
       bytes.byteLength < 5 ||
       new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-"
@@ -277,9 +272,7 @@ async function ingest({ documentId, ownerId }: IngestJob) {
 }
 
 async function deleteObject({ documentId, ownerId, objectKey }: DeleteJob) {
-  await s3.send(
-    new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: objectKey }),
-  );
+  await deleteCloudinaryAsset(objectKey);
   await withUser(ownerId, (db) =>
     db
       .query(

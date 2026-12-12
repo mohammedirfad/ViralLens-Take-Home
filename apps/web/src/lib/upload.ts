@@ -2,36 +2,72 @@ import { api } from "./api";
 
 const PART_SIZE = 8 * 1024 * 1024;
 const MAX_SIZE = 100 * 1024 * 1024;
-type Begin = { id: string; multipartUploadId: string; partSize: number };
+type Begin = { id: string; partSize: number };
+type CloudinarySignature = {
+  url: string;
+  apiKey: string;
+  timestamp: number;
+  public_id: string;
+  type: "authenticated";
+  signature: string;
+  uniqueUploadId: string;
+};
 
 function uploadPart(
-  url: string,
+  auth: CloudinarySignature,
+  fileName: string,
   part: Blob,
+  range: string,
+  isFinalPart: boolean,
   onProgress: (loaded: number) => void,
-): Promise<string> {
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url);
+    xhr.open("POST", auth.url);
     xhr.timeout = 120_000;
+    xhr.setRequestHeader("X-Unique-Upload-Id", auth.uniqueUploadId);
+    xhr.setRequestHeader("Content-Range", range);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded);
     };
     xhr.onload = () => {
+      let result: { done?: boolean } = {};
+      try {
+        result = JSON.parse(xhr.responseText) as typeof result;
+      } catch {
+        reject(new Error("Cloudinary returned an unreadable upload response."));
+        return;
+      }
       if (xhr.status >= 200 && xhr.status < 300) {
-        const etag = xhr.getResponseHeader("ETag");
-        etag
-          ? resolve(etag)
-          : reject(
-              new Error(
-                "The storage service didn't confirm this upload part. Check the bucket CORS setup.",
-              ),
-            );
-      } else
+        if (result.done !== isFinalPart) {
+          reject(
+            new Error(
+              "Cloudinary didn't confirm the expected upload chunk. Please retry.",
+            ),
+          );
+          return;
+        }
+        resolve();
+        return;
+      }
+      if (xhr.status === 401)
+        reject(
+          new Error(
+            "Cloudinary rejected the upload authorization. Check its API credentials and retry.",
+          ),
+        );
+      else if (xhr.status === 429)
+        reject(
+          new Error(
+            "Cloudinary is receiving too many uploads. Try again shortly.",
+          ),
+        );
+      else
         reject(
           new Error(
             xhr.status >= 500
-              ? "Private storage is temporarily unavailable."
-              : "A file part couldn't be uploaded. Please retry.",
+              ? "Cloudinary is temporarily unavailable. Please retry the upload."
+              : "Cloudinary couldn't accept this file chunk. Check the PDF and retry.",
           ),
         );
     };
@@ -44,22 +80,41 @@ function uploadPart(
     xhr.ontimeout = () =>
       reject(
         new Error(
-          "A file part took too long to upload. Check your connection and retry.",
+          "A file chunk took too long to upload. Check your connection and retry.",
         ),
       );
-    xhr.send(part);
+
+    const form = new FormData();
+    form.append("file", part, fileName);
+    form.append("api_key", auth.apiKey);
+    form.append("timestamp", String(auth.timestamp));
+    form.append("public_id", auth.public_id);
+    form.append("type", auth.type);
+    form.append("signature", auth.signature);
+    xhr.send(form);
   });
 }
 
 async function retryUpload(
-  url: () => Promise<string>,
+  getSignature: () => Promise<CloudinarySignature>,
+  fileName: string,
   part: Blob,
+  range: string,
+  isFinalPart: boolean,
   progress: (loaded: number) => void,
 ) {
   let last: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await uploadPart(await url(), part, progress);
+      await uploadPart(
+        await getSignature(),
+        fileName,
+        part,
+        range,
+        isFinalPart,
+        progress,
+      );
+      return;
     } catch (error) {
       last = error;
       progress(0);
@@ -81,6 +136,7 @@ export async function uploadPdf(
     throw new Error("This file is empty. Choose a PDF with content.");
   if (file.size > MAX_SIZE)
     throw new Error("This PDF is over the 100 MB limit.");
+
   const checksum = Array.from(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", await file.arrayBuffer()),
@@ -97,52 +153,45 @@ export async function uploadPdf(
       sha256: checksum,
     }),
   });
-  const partCount = Math.ceil(file.size / (begin.partSize || PART_SIZE));
-  const tags = new Array<string>(partCount);
-  const current = new Map<number, number>();
-  const update = (index: number, loaded: number) => {
-    current.set(index, loaded);
-    onProgress(
-      Math.min(
-        0.98,
-        [...current.values()].reduce((sum, n) => sum + n, 0) / file.size,
-      ),
-    );
-  };
-  let next = 0;
-  async function worker() {
-    while (next < partCount) {
-      const index = next++;
-      const start = index * (begin.partSize || PART_SIZE);
-      const part = file.slice(
-        start,
-        Math.min(file.size, start + (begin.partSize || PART_SIZE)),
-      );
-      tags[index] = await retryUpload(
-        async () => {
-          const signed = await api<{ url: string }>(
-            `/api/documents/uploads/${begin.id}/part-url`,
-            { method: "POST", body: JSON.stringify({ partNumber: index + 1 }) },
-          );
-          return signed.url;
-        },
-        part,
-        (loaded) => update(index, loaded),
-      );
-      update(index, part.size);
-    }
-  }
+  const partSize = begin.partSize || PART_SIZE;
+  const partCount = Math.ceil(file.size / partSize);
+  let uploadedBytes = 0;
+
   try {
-    await Promise.all(
-      Array.from({ length: Math.min(3, partCount) }, () => worker()),
-    );
+    // Cloudinary's Content-Range chunk protocol is sent sequentially per upload.
+    for (let index = 0; index < partCount; index += 1) {
+      const start = index * partSize;
+      const end = Math.min(file.size, start + partSize);
+      const part = file.slice(start, end);
+      const isFinalPart = index === partCount - 1;
+      await retryUpload(
+        async () =>
+          api<CloudinarySignature>(
+            `/api/documents/uploads/${begin.id}/part-url`,
+            {
+              method: "POST",
+              body: JSON.stringify({ partNumber: index + 1 }),
+            },
+          ),
+        file.name,
+        part,
+        `bytes ${start}-${end - 1}/${file.size}`,
+        isFinalPart,
+        (loaded) =>
+          onProgress(
+            Math.min(
+              0.98,
+              (uploadedBytes + Math.min(loaded, part.size)) / file.size,
+            ),
+          ),
+      );
+      uploadedBytes += part.size;
+      onProgress(Math.min(0.98, uploadedBytes / file.size));
+    }
+
     await api(`/api/documents/uploads/${begin.id}/complete`, {
       method: "POST",
-      body: JSON.stringify({
-        uploadId: begin.id,
-        multipartUploadId: begin.multipartUploadId,
-        parts: tags.map((etag, index) => ({ partNumber: index + 1, etag })),
-      }),
+      body: JSON.stringify({ uploadId: begin.id }),
     });
     onProgress(1);
   } catch (error) {

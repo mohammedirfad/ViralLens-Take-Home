@@ -19,15 +19,18 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
-  S3_ENDPOINT: z.url(),
-  S3_REGION: z.string().default("us-east-1"),
-  S3_BUCKET: z.string().min(3),
-  S3_ACCESS_KEY: z.string().min(1),
-  S3_SECRET_KEY: z.string().min(1),
-  S3_FORCE_PATH_STYLE: z
-    .enum(["true", "false"])
-    .default("true")
-    .transform((v) => v === "true"),
+  CLOUDINARY_CLOUD_NAME: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
+  CLOUDINARY_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
+  CLOUDINARY_API_SECRET: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(104857600),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
   ANTHROPIC_API_KEY: z.string().optional(),

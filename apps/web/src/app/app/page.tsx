@@ -510,14 +510,14 @@ export default function WorkspacePage() {
                   </div>
                   <p className="mt-2 text-left text-[10px] text-zinc-600">
                     {uploading.progress < 0.99
-                      ? "Secure multipart upload · 3 parts at a time"
+                      ? "Secure 8 MB Cloudinary chunks · automatic retries"
                       : "Preparing document…"}
                   </p>
                 </div>
               )}
             </div>
             <p className="mt-3 flex items-center justify-center gap-1.5 text-[10px] text-zinc-700">
-              <ShieldCheck size={11} /> Private, encrypted file storage
+              <ShieldCheck size={11} /> Private Cloudinary document storage
             </p>
           </div>
         </aside>

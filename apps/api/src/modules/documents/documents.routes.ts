@@ -1,12 +1,4 @@
 import { randomUUID } from "node:crypto";
-import {
-  CompleteMultipartUploadCommand,
-  CreateMultipartUploadCommand,
-  DeleteObjectCommand,
-  GetObjectCommand,
-  UploadPartCommand,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { beginUploadSchema, completeUploadSchema } from "@virallens/shared";
 import { Router } from "express";
 import { z } from "zod";
@@ -19,7 +11,13 @@ import {
 } from "../../lib/errors.js";
 import { boss } from "../../lib/queue.js";
 import { logger } from "../../lib/logger.js";
-import { s3 } from "../../lib/storage.js";
+import {
+  createPrivateDownloadUrl,
+  deleteCloudinaryAsset,
+  requireCloudinary,
+  signCloudinaryUpload,
+  verifyCloudinaryUpload,
+} from "../../lib/storage.js";
 import { validateBody } from "../../lib/validate.js";
 import { authenticatedUserId, requireAuth } from "../auth/auth.middleware.js";
 
@@ -55,68 +53,48 @@ documentsRouter.post(
   async (req, res) => {
     const userId = authenticatedUserId(req);
     const input = beginUploadSchema.parse(req.body);
+    requireCloudinary();
     if (input.size > env.MAX_UPLOAD_BYTES)
       throw new TooLargeError(env.MAX_UPLOAD_BYTES);
     if (!input.name.toLowerCase().endsWith(".pdf"))
       throw new ValidationError({ name: ["Choose a PDF file."] });
     const fileName = cleanName(input.name);
     const id = randomUUID();
-    const objectKey = `users/${userId}/${id}.pdf`;
-    const multi = await s3.send(
-      new CreateMultipartUploadCommand({
-        Bucket: env.S3_BUCKET,
-        Key: objectKey,
-        ContentType: "application/pdf",
-        Metadata: { owner: userId, sha256: input.sha256 },
-      }),
-    );
-    if (!multi.UploadId)
-      throw new Error("Storage did not return a multipart upload ID");
-    try {
-      const rows = await withUser(userId, async (db) => {
-        await db.query(
-          "SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",
-          [userId, fileName],
-        );
-        const prev = await db.query<{ id: string; version: number }>(
-          "SELECT id,version FROM documents WHERE owner_id=$1 AND file_name=$2 ORDER BY version DESC LIMIT 1",
-          [userId, fileName],
-        );
-        const version = (prev.rows[0]?.version ?? 0) + 1;
-        const result = await db.query(
-          `INSERT INTO documents(id,owner_id,file_name,content_type,byte_size,sha256,object_key,multipart_upload_id,version,replaced_document_id)
-         VALUES($1,$2,$3,'application/pdf',$4,$5,$6,$7,$8,$9) RETURNING id,version`,
-          [
-            id,
-            userId,
-            fileName,
-            input.size,
-            input.sha256.toLowerCase(),
-            objectKey,
-            multi.UploadId,
-            version,
-            prev.rows[0]?.id ?? null,
-          ],
-        );
-        return result.rows[0];
-      });
-      res.status(201).json({
-        ...rows,
-        uploadId: id,
-        multipartUploadId: multi.UploadId,
-        partSize: PART_BYTES,
-        maxParts: 10_000,
-      });
-    } catch (error) {
-      await s3.send(
-        new (await import("@aws-sdk/client-s3")).AbortMultipartUploadCommand({
-          Bucket: env.S3_BUCKET,
-          Key: objectKey,
-          UploadId: multi.UploadId,
-        }),
+    const publicId = `virallens/users/${userId}/${id}.pdf`;
+    const multipartUploadId = randomUUID();
+    const rows = await withUser(userId, async (db) => {
+      await db.query(
+        "SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",
+        [userId, fileName],
       );
-      throw error;
-    }
+      const prev = await db.query<{ id: string; version: number }>(
+        "SELECT id,version FROM documents WHERE owner_id=$1 AND file_name=$2 ORDER BY version DESC LIMIT 1",
+        [userId, fileName],
+      );
+      const version = (prev.rows[0]?.version ?? 0) + 1;
+      const result = await db.query(
+        `INSERT INTO documents(id,owner_id,file_name,content_type,byte_size,sha256,object_key,multipart_upload_id,version,replaced_document_id)
+         VALUES($1,$2,$3,'application/pdf',$4,$5,$6,$7,$8,$9) RETURNING id,version`,
+        [
+          id,
+          userId,
+          fileName,
+          input.size,
+          input.sha256.toLowerCase(),
+          publicId,
+          multipartUploadId,
+          version,
+          prev.rows[0]?.id ?? null,
+        ],
+      );
+      return result.rows[0];
+    });
+    res.status(201).json({
+      ...rows,
+      uploadId: id,
+      uniqueUploadId: multipartUploadId,
+      partSize: PART_BYTES,
+    });
   },
 );
 
@@ -157,17 +135,10 @@ documentsRouter.post("/uploads/:id/part-url", async (req, res) => {
     throw new ValidationError({
       partNumber: ["Upload part is outside the expected file size."],
     });
-  const url = await getSignedUrl(
-    s3,
-    new UploadPartCommand({
-      Bucket: env.S3_BUCKET,
-      Key: doc.object_key,
-      UploadId: doc.multipart_upload_id,
-      PartNumber: partNumber,
-    }),
-    { expiresIn: 900 },
-  );
-  res.json({ url });
+  res.json({
+    ...signCloudinaryUpload(doc.object_key),
+    uniqueUploadId: doc.multipart_upload_id,
+  });
 });
 
 documentsRouter.post(
@@ -195,31 +166,11 @@ documentsRouter.post(
           )
         ).rows[0],
     );
-    if (!doc || doc.multipart_upload_id !== body.multipartUploadId)
+    if (!doc)
       throw new NotFoundError(
         "This upload has expired or is no longer available.",
       );
-    const expected = Math.ceil(doc.byte_size / PART_BYTES);
-    if (
-      body.parts.length !== expected ||
-      body.parts.some((part, index) => part.partNumber !== index + 1)
-    )
-      throw new ValidationError({
-        parts: ["Some upload parts are missing. Retry the upload."],
-      });
-    await s3.send(
-      new CompleteMultipartUploadCommand({
-        Bucket: env.S3_BUCKET,
-        Key: doc.object_key,
-        UploadId: doc.multipart_upload_id,
-        MultipartUpload: {
-          Parts: body.parts.map((part) => ({
-            PartNumber: part.partNumber,
-            ETag: part.etag,
-          })),
-        },
-      }),
-    );
+    await verifyCloudinaryUpload(doc.object_key, doc.byte_size);
     await withUser(userId, (db) =>
       db
         .query(
@@ -259,16 +210,7 @@ documentsRouter.get("/:id/file-url", async (req, res) => {
       ).rows[0],
   );
   if (!doc) throw new NotFoundError("This document isn't ready to view yet.");
-  const url = await getSignedUrl(
-    s3,
-    new GetObjectCommand({
-      Bucket: env.S3_BUCKET,
-      Key: doc.object_key,
-      ResponseContentType: "application/pdf",
-      ResponseContentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(doc.file_name)}`,
-    }),
-    { expiresIn: 300 },
-  );
+  const url = createPrivateDownloadUrl(doc.object_key);
   res.json({ url, expiresIn: 300 });
 });
 
@@ -302,21 +244,7 @@ documentsRouter.delete("/:id", async (req, res) => {
   let complete = true;
   let cleanupQueued = false;
   try {
-    if (doc.status === "uploading") {
-      const { AbortMultipartUploadCommand } = await import(
-        "@aws-sdk/client-s3"
-      );
-      await s3.send(
-        new AbortMultipartUploadCommand({
-          Bucket: env.S3_BUCKET,
-          Key: doc.object_key,
-          UploadId: doc.multipart_upload_id,
-        }),
-      );
-    }
-    await s3.send(
-      new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: doc.object_key }),
-    );
+    await deleteCloudinaryAsset(doc.object_key);
   } catch {
     complete = false;
     try {
