@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import OpenAI from "openai";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { Job } from "pg-boss";
 import { env } from "../../config/env.js";
+import { embedTexts } from "../../lib/ollama.js";
 import { withUser } from "../../db/pool.js";
 import { logger } from "../../lib/logger.js";
 import { boss } from "../../lib/queue.js";
@@ -11,10 +11,6 @@ import {
   downloadCloudinaryAsset,
 } from "../../lib/storage.js";
 
-const ai = () =>
-  env.OPENAI_API_KEY
-    ? new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 45_000, maxRetries: 2 })
-    : null;
 type IngestJob = { documentId: string; ownerId: string };
 type DeleteJob = { documentId: string; ownerId: string; objectKey: string };
 
@@ -23,28 +19,12 @@ function getIngestionFailureMessage(error: unknown) {
   if (
     message.startsWith("This PDF") ||
     message.startsWith("We couldn't") ||
-    message.startsWith("Document indexing")
+    message.startsWith("Document indexing") ||
+    message.startsWith("Ollama is ") ||
+    message.startsWith("The local AI ") ||
+    message.startsWith("The local embedding model")
   )
     return message;
-
-  if (typeof error === "object" && error !== null) {
-    const providerError = error as {
-      code?: unknown;
-      status?: unknown;
-      error?: { code?: unknown };
-    };
-    const code = providerError.code ?? providerError.error?.code;
-    if (code === "credit_balance_exhausted" || code === "insufficient_quota")
-      return "Your OpenAI API account has no credits remaining. Add API credits, then upload this PDF again to index it.";
-    if (code === "invalid_api_key" || providerError.status === 401)
-      return "OpenAI rejected the API key. Check OPENAI_API_KEY in .env, then restart the API and upload this PDF again.";
-    if (code === "rate_limit_exceeded")
-      return "OpenAI is rate limiting embedding requests. Wait a few minutes, then upload this PDF again.";
-    if (providerError.status === 429)
-      return "OpenAI could not process the embedding request. Check your API usage limits and credits, then upload this PDF again.";
-    if (providerError.status === 403)
-      return "This OpenAI API project doesn't have permission to create embeddings. Check the project and model permissions.";
-  }
 
   return "We couldn't process this PDF. Check that it opens correctly and try uploading it again.";
 }
@@ -100,7 +80,6 @@ async function ingest({ documentId, ownerId }: IngestJob) {
       ).rows[0],
   );
   if (doc?.status !== "queued") return;
-  const openai = ai();
   await withUser(ownerId, (db) =>
     db
       .query(
@@ -111,10 +90,6 @@ async function ingest({ documentId, ownerId }: IngestJob) {
   );
 
   try {
-    if (!openai)
-      throw new Error(
-        "Document indexing is unavailable because OPENAI_API_KEY is not configured.",
-      );
     if (doc.byte_size > env.MAX_UPLOAD_BYTES)
       throw new Error(
         "The uploaded file size didn't match its upload details. Please upload it again.",
@@ -229,19 +204,19 @@ async function ingest({ documentId, ownerId }: IngestJob) {
         )
         .then(() => undefined),
     );
-    for (let start = 0; start < chunks.length; start += 64) {
-      const batch = chunks.slice(start, start + 64);
-      const embedded = await openai.embeddings.create({
-        model: env.OPENAI_EMBEDDING_MODEL,
-        input: batch.map((chunk) => chunk.content),
-      });
+    for (let start = 0; start < chunks.length; start += 16) {
+      const batch = chunks.slice(start, start + 16);
+      const embedded = await embedTexts(
+        batch.map((chunk) => chunk.content),
+        "document",
+      );
       await withUser(ownerId, async (db) => {
         for (let index = 0; index < batch.length; index += 1) {
           const chunk = batch[index];
           if (!chunk)
             throw new Error("A document chunk was missing during indexing.");
-          const vector = embedded.data[index]?.embedding;
-          if (vector?.length !== 1536)
+          const vector = embedded[index];
+          if (vector?.length !== 768)
             throw new Error(
               "Embedding provider returned an unexpected vector size.",
             );
@@ -314,7 +289,7 @@ export async function startWorkers() {
   await boss.createQueue("delete-document-object");
   await boss.work<IngestJob>(
     "ingest-document",
-    { localConcurrency: 2 },
+    { localConcurrency: 1 },
     async (jobs: Job<IngestJob>[]) => {
       const job = jobs[0];
       if (job) await ingest(job.data);

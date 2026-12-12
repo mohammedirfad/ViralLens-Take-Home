@@ -24,7 +24,16 @@ Install Docker Desktop, then copy `.env.example` to `.env`. After `pnpm install`
 
 On Windows PowerShell, use `Copy-Item .env.example .env`. If PowerShell blocks the `pnpm.ps1` shim, run the equivalent commands through `pnpm.cmd`.
 
-Copy `.env.example` to `.env` and set a private random `SESSION_SECRET` plus `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. The OpenAI key powers embeddings and the Anthropic key powers grounded answers. The UI and account flows start without model keys, but document indexing and chat report a clear configuration error until keys are set. Never commit `.env` or provider credentials.
+Copy `.env.example` to `.env` and set a private random `SESSION_SECRET`. Install [Ollama](https://ollama.com/download) and keep it running while using ViralLens. AI runs locally, so no model API key or billing account is required. Download the default models from a terminal:
+
+```sh
+ollama pull qwen3:8b
+ollama pull nomic-embed-text
+```
+
+Keep Ollama running while using ViralLens. `qwen3:8b` (about 5.2 GB) powers grounded answers and `nomic-embed-text` builds the search index. Both run on your machine; performance depends on available memory and CPU/GPU. For a lower-memory computer, set `OLLAMA_CHAT_MODEL=qwen3:4b` in `.env`. If using Docker for the API, set `OLLAMA_BASE_URL` to an address reachable from the API container instead of `localhost`.
+
+Never commit `.env` or provider credentials. Local Ollama removes AI API charges; Cloudinary still stores PDFs as described below.
 
 ### Configure Cloudinary uploads
 
@@ -53,7 +62,8 @@ API errors use `application/problem+json`, field-level validation messages, and 
 
 - Abstention and verified source quotes take priority over answering every question. The initial retrieval threshold needs evaluation against real documents.
 - PDF layout extraction preserves rough line/column spacing, but complex tables and scanned pages need OCR and additional quality evaluation.
-- Embeddings and answers are sent to configured AI providers. Do not use sensitive documents unless your provider and account settings meet your privacy requirements.
+- Embedding and answer requests are sent to the local Ollama service configured in `.env`. Cloudinary still stores the original PDF files.
+- The first schema update from the previous OpenAI embedding setup clears incompatible vectors and marks indexed PDFs for re-upload. The original files remain stored in Cloudinary; delete and upload those PDFs again to build the local search index.
 - Postgres row-level security is a backup guard; application queries also require the signed-in owner ID. Production should use a non-superuser database role and private bucket credentials.
 - Deletion spans Postgres and Cloudinary, so failed storage cleanup is retried in the background and remains hidden from retrieval while pending.
 

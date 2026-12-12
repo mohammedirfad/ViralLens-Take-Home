@@ -33,10 +33,9 @@ const envSchema = z.object({
     .transform((v) => v?.trim() || undefined),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(104857600),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
-  ANTHROPIC_API_KEY: z.string().optional(),
-  ANTHROPIC_MODEL: z.string().default("claude-sonnet-4-5"),
-  OPENAI_API_KEY: z.string().optional(),
-  OPENAI_EMBEDDING_MODEL: z.string().default("text-embedding-3-small"),
+  OLLAMA_BASE_URL: z.url().default("http://localhost:11434"),
+  OLLAMA_CHAT_MODEL: z.string().default("qwen3:8b"),
+  OLLAMA_EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
 });
 
 const parsed = envSchema.safeParse(process.env);
