@@ -31,7 +31,12 @@ function uploadPart(
       if (event.lengthComputable) onProgress(event.loaded);
     };
     xhr.onload = () => {
-      let result: { done?: boolean } = {};
+      let result: {
+        done?: boolean;
+        asset_id?: string;
+        public_id?: string;
+        bytes?: number;
+      } = {};
       try {
         result = JSON.parse(xhr.responseText) as typeof result;
       } catch {
@@ -39,7 +44,14 @@ function uploadPart(
         return;
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        if (result.done !== isFinalPart) {
+        const finalAssetReceived =
+          Boolean(result.asset_id && result.public_id) &&
+          typeof result.bytes === "number" &&
+          Number.isFinite(result.bytes);
+        const confirmed = isFinalPart
+          ? result.done === true || finalAssetReceived
+          : result.done === false;
+        if (!confirmed) {
           reject(
             new Error(
               "Cloudinary didn't confirm the expected upload chunk. Please retry.",
