@@ -31,7 +31,7 @@ ollama pull qwen3:8b
 ollama pull nomic-embed-text
 ```
 
-Keep Ollama running while using ViralLens. `qwen3:8b` (about 5.2 GB) powers grounded answers and `nomic-embed-text` builds the search index. Both run on your machine; performance depends on available memory and CPU/GPU. For a lower-memory computer, set `OLLAMA_CHAT_MODEL=qwen3:4b` in `.env`. If using Docker for the API, set `OLLAMA_BASE_URL` to an address reachable from the API container instead of `localhost`.
+Keep Ollama running while using ViralLens. `qwen3:4b` powers grounded answers and `nomic-embed-text` builds the search index. Both run on your machine; performance depends on available memory and CPU/GPU. For a faster or lower-memory setup, use `qwen3:1.7b` by setting `OLLAMA_CHAT_MODEL=qwen3:1.7b` in `.env`. If using Docker for the API, set `OLLAMA_BASE_URL` to an address reachable from the API container instead of `localhost`.
 
 Never commit `.env` or provider credentials. Local Ollama removes AI API charges; Cloudinary still stores PDFs as described below.
 

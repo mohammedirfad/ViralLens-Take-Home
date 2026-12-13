@@ -34,7 +34,7 @@ const envSchema = z.object({
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(104857600),
   MAX_PDF_PAGES: z.coerce.number().int().positive().default(500),
   OLLAMA_BASE_URL: z.url().default("http://localhost:11434"),
-  OLLAMA_CHAT_MODEL: z.string().default("qwen3:8b"),
+  OLLAMA_CHAT_MODEL: z.string().default("qwen3:4b"),
   OLLAMA_EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
 });
 
