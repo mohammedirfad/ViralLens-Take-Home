@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: virallens_admin
       POSTGRES_PASSWORD: virallens-admin-only
     ports:
-      - "55432:5432"
+      - "127.0.0.1:55432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro

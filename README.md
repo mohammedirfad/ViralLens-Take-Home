@@ -27,13 +27,29 @@ On Windows PowerShell, use `Copy-Item .env.example .env`. If PowerShell blocks t
 Copy `.env.example` to `.env` and set a private random `SESSION_SECRET`. Install [Ollama](https://ollama.com/download) and keep it running while using ViralLens. AI runs locally, so no model API key or billing account is required. Download the default models from a terminal:
 
 ```sh
-ollama pull qwen3:8b
+ollama pull qwen3:1.7b
 ollama pull nomic-embed-text
 ```
 
 Keep Ollama running while using ViralLens. `qwen3:1.7b` powers grounded answers and `nomic-embed-text` builds the search index. The smaller chat model and compact prompts are tuned for CPU-only computers; performance still depends on your hardware. You can choose the more capable but slower `qwen3:4b` by setting `OLLAMA_CHAT_MODEL=qwen3:4b` in `.env`. If using Docker for the API, set `OLLAMA_BASE_URL` to an address reachable from the API container instead of `localhost`.
 
 Never commit `.env` or provider credentials. Local Ollama removes AI API charges; Cloudinary still stores PDFs as described below.
+
+## Hosting and deployment
+
+The web app now proxies `/api/*` through its own origin to the API. This keeps the browser session cookie same-site and avoids pointing a hosted browser at `localhost`. Set `API_INTERNAL_URL` in the web host's build environment to the private API address (default `http://localhost:4000` when both processes share a machine). Set these API environment values for HTTPS hosting:
+
+```env
+WEB_ORIGIN=https://your-public-app.example
+COOKIE_SECURE=true
+OLLAMA_BASE_URL=http://localhost:11434
+```
+
+Also configure `DATABASE_URL`, `DATABASE_ADMIN_URL`, `SESSION_SECRET`, and the three Cloudinary values on the API. Keep the database private and use PostgreSQL with the `vector` extension. Run `pnpm db:migrate` once against the hosted database, then run the API as a persistent Node service so its `pg-boss` worker stays online. Run `pnpm build`, start the API with `pnpm --filter @virallens/api start`, and start Next.js with `pnpm --filter @virallens/web start`. In production, keep `NEXT_PUBLIC_API_URL` unset so browser calls use the same-origin proxy.
+
+With no hosting budget, the app can be demoed from your own PC through a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) to `http://localhost:3000`. Keep Docker/Postgres, Ollama, the API, the web app, and the tunnel running; set `WEB_ORIGIN` to the tunnel's HTTPS URL and restart the API. The tunnel URL changes when recreated, and the app is unavailable whenever the PC sleeps or disconnects. Quick Tunnels are for testing and development, not a permanent production host. They make your app publicly reachable to anyone with the URL, so use test documents only. A cloud deployment must also place Ollama somewhere the API can reach; the API's `localhost` means the cloud machine, not your PC.
+
+Free web hosting alone is not enough for this full stack. For example, [Render Free](https://render.com/docs/free) web services sleep after 15 minutes idle and take about a minute to wake; its free Postgres is limited to 1 GB and expires after 30 days. That is suitable for a short prototype, not a durable data store. The free web-service memory limit is also below what the local model needs. For a permanent public deployment, budget for an always-on API/worker, persistent PostgreSQL with pgvector, and a reachable Ollama host with enough RAM—or deliberately switch to a hosted AI provider.
 
 ### Configure Cloudinary uploads
 
