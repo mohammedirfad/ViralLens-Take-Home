@@ -25,6 +25,15 @@ type Citation = {
   pageNumber: number;
   quote: string;
 };
+
+function normalizeQuote(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase("en")
+    .replace(/[\p{P}\p{S}\p{Z}\s]+/gu, " ")
+    .trim();
+}
+
 const answerSchema = z
   .object({
     answer: z.string().trim().min(1).max(8000),
@@ -96,7 +105,7 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
       role: "user" | "assistant";
       content: string;
     }>(
-      "SELECT role,content FROM messages WHERE conversation_id=$1 AND owner_id=$2 ORDER BY created_at DESC LIMIT 8",
+      "SELECT role,content FROM messages WHERE conversation_id=$1 AND owner_id=$2 AND (role='user' OR citations <> '[]'::jsonb) ORDER BY created_at DESC LIMIT 8",
       [conversation, userId],
     );
     const found = await db.query<Hit>(
@@ -199,7 +208,13 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
   for (const citation of output.citations) {
     const index = Number(citation.ref.slice(1)) - 1;
     const hit = viable[index];
-    if (hit?.content.includes(citation.quote)) {
+    const normalizedQuote = normalizeQuote(citation.quote);
+    const quoteWords = normalizedQuote.split(" ").filter(Boolean);
+    const quoteIsVerifiable =
+      quoteWords.length >= 3 &&
+      normalizedQuote.length >= 12 &&
+      Boolean(hit && normalizeQuote(hit.content).includes(normalizedQuote));
+    if (hit && quoteIsVerifiable) {
       citations.push({
         documentId: hit.document_id,
         fileName: hit.file_name,
@@ -211,7 +226,7 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
   const answer =
     allQuotesVerified && citations.length
       ? output.answer
-      : "I couldn't verify source quotes for an answer, so I can't answer this reliably. Try asking a narrower question.";
+      : "I found relevant text, but couldn't match the answer's quote to it reliably. Try asking about a specific detail, or check the document page directly.";
   const verifiedCitations = allQuotesVerified ? citations : [];
   const abstained = verifiedCitations.length === 0;
   await withUser(userId, async (db) => {
