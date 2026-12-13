@@ -37,19 +37,7 @@ Never commit `.env` or provider credentials. Local Ollama removes AI API charges
 
 ## Hosting and deployment
 
-The web app now proxies `/api/*` through its own origin to the API. This keeps the browser session cookie same-site and avoids pointing a hosted browser at `localhost`. Set `API_INTERNAL_URL` in the web host's build environment to the private API address (default `http://localhost:4000` when both processes share a machine). Set these API environment values for HTTPS hosting:
-
-```env
-WEB_ORIGIN=https://your-public-app.example
-COOKIE_SECURE=true
-OLLAMA_BASE_URL=http://localhost:11434
-```
-
-Also configure `DATABASE_URL`, `DATABASE_ADMIN_URL`, `SESSION_SECRET`, and the three Cloudinary values on the API. Keep the database private and use PostgreSQL with the `vector` extension. Run `pnpm db:migrate` once against the hosted database, then run the API as a persistent Node service so its `pg-boss` worker stays online. Run `pnpm build`, start the API with `pnpm --filter @virallens/api start`, and start Next.js with `pnpm --filter @virallens/web start`. In production, keep `NEXT_PUBLIC_API_URL` unset so browser calls use the same-origin proxy.
-
-With no hosting budget, the app can be demoed from your own PC through a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) to `http://localhost:3000`. Keep Docker/Postgres, Ollama, the API, the web app, and the tunnel running; set `WEB_ORIGIN` to the tunnel's HTTPS URL and restart the API. The tunnel URL changes when recreated, and the app is unavailable whenever the PC sleeps or disconnects. Quick Tunnels are for testing and development, not a permanent production host. They make your app publicly reachable to anyone with the URL, so use test documents only. A cloud deployment must also place Ollama somewhere the API can reach; the API's `localhost` means the cloud machine, not your PC.
-
-Free web hosting alone is not enough for this full stack. For example, [Render Free](https://render.com/docs/free) web services sleep after 15 minutes idle and take about a minute to wake; its free Postgres is limited to 1 GB and expires after 30 days. That is suitable for a short prototype, not a durable data store. The free web-service memory limit is also below what the local model needs. For a permanent public deployment, budget for an always-on API/worker, persistent PostgreSQL with pgvector, and a reachable Ollama host with enough RAM—or deliberately switch to a hosted AI provider.
+The app now includes an all-in-one Docker deployment for a permanent Ubuntu VPS, with private Postgres and Ollama services, a persistent API worker, and automatic HTTPS. Follow [DEPLOYMENT.md](DEPLOYMENT.md). Vercel can host the Next.js frontend, but the API/worker, PostgreSQL, and Ollama still need a persistent host.
 
 ### Configure Cloudinary uploads
 

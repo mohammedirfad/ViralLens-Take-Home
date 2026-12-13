@@ -1,0 +1,13 @@
+.git
+.next
+node_modules
+**/node_modules
+**/.next
+**/dist
+coverage
+.env
+.env.*
+!.env.example
+!.env.production.example
+apps/api/storage
+pnpm-debug.log*
