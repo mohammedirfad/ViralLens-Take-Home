@@ -105,7 +105,7 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
       role: "user" | "assistant";
       content: string;
     }>(
-      "SELECT role,content FROM messages WHERE conversation_id=$1 AND owner_id=$2 AND (role='user' OR citations <> '[]'::jsonb) ORDER BY created_at DESC LIMIT 8",
+      "SELECT role,content FROM messages WHERE conversation_id=$1 AND owner_id=$2 AND (role='user' OR citations <> '[]'::jsonb) ORDER BY created_at DESC LIMIT 4",
       [conversation, userId],
     );
     const found = await db.query<Hit>(
@@ -142,7 +142,7 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
 
   const viable = retrieval.hits.filter(
     (hit) => hit.similarity >= 0.15 || hit.text_rank > 0,
-  );
+  ).slice(0, 3);
   if (!viable.length) {
     const conversationIdSaved = await withUser(userId, async (db) => {
       await db.query(
