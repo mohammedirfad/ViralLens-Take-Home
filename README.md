@@ -1,79 +1,61 @@
 # ViralLens
 
-ViralLens lets people upload private documents, ask questions about them, and inspect the source pages behind answers.
+ViralLens lets people upload private PDFs, ask questions about them, and inspect the source pages behind answers.
 
-## Stack and structure
+## Architecture
 
-- `apps/web`: Next.js App Router, Tailwind CSS, Motion, React Query, React Hook Form.
-- `apps/api`: Express 5, TypeScript, PostgreSQL, pgvector, pg-boss, Cloudinary.
-- `packages/shared`: shared Zod request contracts and API problem response types.
-- Cloudinary stores PDFs as authenticated raw assets; the API signs browser uploads and time-limited downloads.
+- `apps/web`: Next.js App Router frontend.
+- `apps/api`: Express 5 TypeScript API, deployed as a stateless Vercel Function or run locally.
+- `packages/shared`: shared Zod request schemas and API types.
+- Neon/PostgreSQL stores accounts, sessions, document metadata, extracted text, and conversations. PostgreSQL full-text search retrieves relevant passages without vector embeddings.
+- Cloudinary stores private PDFs. The API signs direct, chunked browser uploads and short-lived downloads.
+- Inngest runs PDF extraction and indexing in retryable background jobs, outside the upload request.
+- AI uses an OpenAI-compatible endpoint. Local development can use Ollama; hosted setup can use a free hosted model route.
 
-The app uses strict TypeScript, a centralized RFC 9457 error format, request IDs, redacted structured logs, Argon2id passwords, signed HTTP-only sessions, CSRF and Origin checks, rate limits, and owner-scoped database queries backed by PostgreSQL row-level security. Local API traffic uses a non-superuser database role; migrations use a separate admin connection.
+The app uses strict TypeScript, Zod validation, RFC 9457 API errors, request IDs, redacted structured logs, Argon2id passwords, signed HTTP-only sessions, CSRF/Origin checks, rate limits, and owner-scoped queries protected by PostgreSQL row-level security. Production runtime should use a least-privilege pooled database role; migrations use a separate owner connection.
 
-## Local development
+## Local setup
 
-```sh
-pnpm install
-docker compose up -d
-pnpm db:migrate
-pnpm dev
+Prerequisites: Node.js, pnpm, Docker Desktop, and a Cloudinary account. From the repository root:
+
+```powershell
+Copy-Item .env.example .env
+pnpm.cmd install
 ```
 
-Install Docker Desktop, then copy `.env.example` to `.env`. After `pnpm install`, run `pnpm start:local` to start Postgres, wait for its health check, apply the schema through the admin connection, and run the web and API apps. Cloudinary hosts document files, so no local object-storage container is needed.
+Set a random `SESSION_SECRET` in `.env`, and enter Cloudinary's cloud name, API key, and API secret. The local Docker Compose file starts PostgreSQL and the Inngest Dev Server. Start the API and web app with:
 
-On Windows PowerShell, use `Copy-Item .env.example .env`. If PowerShell blocks the `pnpm.ps1` shim, run the equivalent commands through `pnpm.cmd`.
+```powershell
+pnpm.cmd start:local
+```
 
-Copy `.env.example` to `.env` and set a private random `SESSION_SECRET`. Install [Ollama](https://ollama.com/download) and keep it running while using ViralLens. AI runs locally, so no model API key or billing account is required. Download the default models from a terminal:
+This waits for Postgres, runs the schema migration, then starts the web app at `http://localhost:3000` and API at `http://localhost:4000`. Inngest's local dashboard is at `http://localhost:8288`.
 
-```sh
+For local AI, install [Ollama](https://ollama.com/download), start it, and run:
+
+```powershell
 ollama pull qwen3:1.7b
-ollama pull nomic-embed-text
 ```
 
-Keep Ollama running while using ViralLens. `qwen3:1.7b` powers grounded answers and `nomic-embed-text` builds the search index. The smaller chat model and compact prompts are tuned for CPU-only computers; performance still depends on your hardware. You can choose the more capable but slower `qwen3:4b` by setting `OLLAMA_CHAT_MODEL=qwen3:4b` in `.env`. If using Docker for the API, set `OLLAMA_BASE_URL` to an address reachable from the API container instead of `localhost`.
+The defaults in `.env.example` point to Ollama's OpenAI-compatible endpoint. Local CPU performance depends on the computer. To use hosted OpenRouter locally, set `AI_BASE_URL=https://openrouter.ai/api/v1`, `AI_API_KEY`, and `AI_MODEL=openrouter/free` in `.env`.
 
-Never commit `.env` or provider credentials. Local Ollama removes AI API charges; Cloudinary still stores PDFs as described below.
+If port 3000 is already in use, stop the other process or choose a free port in the web dev script. Do not run a second copy of `pnpm start:local` at the same time.
 
-## Hosting and deployment
+## Hosting
 
-The app now includes an all-in-one Docker deployment for a permanent Ubuntu VPS, with private Postgres and Ollama services, a persistent API worker, and automatic HTTPS. Follow [DEPLOYMENT.md](DEPLOYMENT.md). Vercel can host the Next.js frontend, but the API/worker, PostgreSQL, and Ollama still need a persistent host.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for step-by-step deployment using Vercel, Neon, Inngest, Cloudinary, and OpenRouter, including where to obtain each URL/key. Free-tier eligibility and limits vary; Vercel Hobby is for personal non-commercial projects. For company testing, use a company-approved hosting account when required.
 
-### Configure Cloudinary uploads
+## Upload and answer behavior
 
-1. Create or sign in to a Cloudinary account and open the product environment dashboard.
-2. Copy the **Cloud name**, **API Key**, and **API Secret** from the dashboard into `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in `.env`.
-3. Keep the API Secret server-side. Uploads use a short-lived signature generated by the API; do not add an unsigned upload preset or expose the secret in `apps/web`.
-4. Restart the API (`pnpm dev`, or stop and rerun `pnpm start:local`). Upload a small PDF and confirm it appears in the Cloudinary Media Library as a **raw** asset with delivery type **authenticated**.
+- Direct-to-Cloudinary PDF uploads use sequential 8 MB chunks with retries and visible progress. The configured validation ceiling is 100 MB and 500 pages; free-tier serverless runtimes may need a smaller operational limit.
+- Inngest processes PDFs asynchronously and retries transient failures. Extracted text is stored in Postgres in page-aware chunks.
+- PostgreSQL full-text retrieval is scoped to the signed-in owner and current document version.
+- The answer model receives the question and retrieved excerpts; it must cite exact quotes and page numbers. The API checks citations against retrieved text and abstains if it cannot verify the sources.
+- Text-based PDFs are supported. Scanned/image-only PDFs and complex visual tables need OCR/layout processing and currently return a clear failure.
+- Documents remain private in Cloudinary. Deletion is queued in the background and cleaned up with retries.
 
-The browser sends PDFs directly to Cloudinary in sequential 8 MB chunks, with three retries per chunk and upload progress. The API verifies the authenticated asset and exact byte size before queueing document indexing. Viewing uses a five-minute signed download URL. The app currently limits uploads to 100 MB and PDFs to 500 pages.
+## Security and operations
 
-## Product decisions
+Never commit `.env`, database URLs, Cloudinary secrets, Inngest keys, AI keys, or session secrets. Keep all provider secrets in the API deployment settings, never in `NEXT_PUBLIC_` variables. For company documents, only use an AI provider approved for that data; retrieved text is sent to the configured provider.
 
-- Answers must cite document pages and abstain when retrieved evidence is insufficient.
-- Retrieval is always scoped to the authenticated owner and the current document version.
-- Uploads use sequential 8 MB Cloudinary chunks with retries and visible progress. The API caps PDFs at 100 MB and 500 pages.
-- PDF ingestion runs in pg-boss workers, extracts page-aware text, rebuilds chunks and embeddings, and changes the active version only after indexing succeeds.
-- Deletion tracks both database records and private object storage; cross-service cleanup is retried until complete.
-- Answers use owner-scoped hybrid vector and full-text retrieval. Quotes are checked against retrieved source text before they are shown as citations.
-- Text-based PDFs are supported. Scanned/image-only PDFs and complex visual tables currently fail with a clear explanation; OCR/vision parsing is a documented follow-up.
-
-## Error behavior
-
-API errors use `application/problem+json`, field-level validation messages, and a request reference. Unknown server errors are logged with a request ID and return a generic message without a stack trace. The frontend includes connection recovery, upload retries, auth and document failure states, and framework error boundaries. Logs redact credentials and document content.
-
-## Product trade-offs and risks
-
-- Abstention and verified source quotes take priority over answering every question. The initial retrieval threshold needs evaluation against real documents.
-- PDF layout extraction preserves rough line/column spacing, but complex tables and scanned pages need OCR and additional quality evaluation.
-- Embedding and answer requests are sent to the local Ollama service configured in `.env`. Cloudinary still stores the original PDF files.
-- The first schema update from the previous OpenAI embedding setup clears incompatible vectors and marks indexed PDFs for re-upload. The original files remain stored in Cloudinary; delete and upload those PDFs again to build the local search index.
-- Postgres row-level security is a backup guard; application queries also require the signed-in owner ID. Production should use a non-superuser database role and private bucket credentials.
-- Deletion spans Postgres and Cloudinary, so failed storage cleanup is retried in the background and remains hidden from retrieval while pending.
-
-## Submission checklist
-
-- A single-command local environment via `pnpm start:local`.
-- Setup instructions, trade-offs, risks, and supported PDF behavior are documented above.
-- AI development instructions in `CLAUDE.md`.
-- A short product demo and a documented decision to defend (record after configuring provider keys).
+Unknown API failures are logged with a request ID and return a safe message; validation errors identify the invalid field. See Vercel function logs and Inngest run details for operational debugging. Do not expose stack traces, provider keys, or document text in shared logs.

@@ -1,6 +1,14 @@
 services:
+  inngest:
+    image: inngest/inngest:latest
+    command: ["inngest", "dev", "-u", "http://host.docker.internal:4000/api/inngest"]
+    ports:
+      - "127.0.0.1:8288:8288"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
   postgres:
-    image: pgvector/pgvector:pg16
+    image: postgres:16-alpine
     environment:
       POSTGRES_DB: virallens
       POSTGRES_USER: virallens_admin

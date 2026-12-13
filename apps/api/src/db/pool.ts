@@ -3,12 +3,15 @@ import { env } from "../config/env.js";
 
 export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
-  max: 15,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
+  // Vercel can create many short-lived API instances. Keep each instance's
+  // pool small and use the database provider's pooled connection URL.
+  max: 2,
+  idleTimeoutMillis: 10_000,
+  connectionTimeoutMillis: 8_000,
+  maxLifetimeSeconds: 300,
 });
 pool.on("error", (error) =>
-  console.error("Unexpected database pool error", error.message),
+  console.error("Unexpected database pool error", error),
 );
 
 export async function withUser<T>(

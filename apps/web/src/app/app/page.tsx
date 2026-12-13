@@ -73,7 +73,7 @@ function formatSize(size: number) {
 function statusLabel(doc: Doc) {
   if (doc.status === "queued") return "Queued";
   if (doc.status === "processing")
-    return doc.processing_stage === "embedding" ? "Indexing" : "Reading pages";
+    return doc.processing_stage === "indexing" ? "Indexing" : "Reading pages";
   if (doc.status === "deleting") return "Deleting · retry if needed";
   if (doc.status === "failed") return "Needs attention";
   return doc.status === "ready"

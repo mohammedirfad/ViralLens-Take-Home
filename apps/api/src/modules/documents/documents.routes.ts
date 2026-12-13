@@ -6,10 +6,10 @@ import { env } from "../../config/env.js";
 import { withUser } from "../../db/pool.js";
 import {
   NotFoundError,
+  ProviderError,
   TooLargeError,
   ValidationError,
 } from "../../lib/errors.js";
-import { boss } from "../../lib/queue.js";
 import { logger } from "../../lib/logger.js";
 import {
   createPrivateDownloadUrl,
@@ -20,6 +20,7 @@ import {
 } from "../../lib/storage.js";
 import { validateBody } from "../../lib/validate.js";
 import { authenticatedUserId, requireAuth } from "../auth/auth.middleware.js";
+import { inngest } from "../ingestion/worker.js";
 
 export const documentsRouter = Router();
 const PART_BYTES = 8 * 1024 * 1024;
@@ -179,16 +180,33 @@ documentsRouter.post(
         )
         .then(() => undefined),
     );
-    await boss.send(
-      "ingest-document",
-      { documentId: uploadId, ownerId: userId },
-      {
-        singletonKey: uploadId,
-        retryLimit: 5,
-        retryDelay: 30,
-        retryBackoff: true,
-      },
-    );
+    try {
+      await inngest.send({
+        id: `document-ingest-${uploadId}`,
+        name: "virallens/document.ingest.requested",
+        data: { documentId: uploadId, ownerId: userId },
+      });
+    } catch (error) {
+      logger.error(
+        { err: error, requestId: req.id, documentId: uploadId },
+        "Could not enqueue document indexing",
+      );
+      await withUser(userId, (db) =>
+        db
+          .query(
+            "UPDATE documents SET status='failed',processing_stage='failed',failure_message=$3,updated_at=now() WHERE id=$1 AND owner_id=$2",
+            [
+              uploadId,
+              userId,
+              "We couldn't start document processing. Please remove this file and upload it again.",
+            ],
+          )
+          .then(() => undefined),
+      );
+      throw new ProviderError(
+        "We couldn't start document processing. Please try the upload again shortly.",
+      );
+    }
     res.status(202).json({
       id: uploadId,
       status: "queued",
@@ -248,20 +266,14 @@ documentsRouter.delete("/:id", async (req, res) => {
   } catch {
     complete = false;
     try {
-      await boss.send(
-        "delete-document-object",
-        {
+      await inngest.send({
+        name: "virallens/document.delete.requested",
+        data: {
           documentId: String(req.params.id),
           ownerId: userId,
           objectKey: doc.object_key,
         },
-        {
-          singletonKey: String(req.params.id),
-          retryLimit: 10,
-          retryDelay: 60,
-          retryBackoff: true,
-        },
-      );
+      });
       cleanupQueued = true;
     } catch (queueError) {
       logger.error(

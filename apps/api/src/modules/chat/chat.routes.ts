@@ -1,9 +1,10 @@
 import { chatSchema } from "@virallens/shared";
 import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { withUser } from "../../db/pool.js";
 import { NotFoundError, ProviderError } from "../../lib/errors.js";
-import { embedTexts, generateGroundedAnswer } from "../../lib/ollama.js";
+import { generateGroundedAnswer } from "../../lib/ai.js";
 import { validateBody } from "../../lib/validate.js";
 import { authenticatedUserId, requireAuth } from "../auth/auth.middleware.js";
 
@@ -16,7 +17,6 @@ type Hit = {
   file_name: string;
   page_number: number;
   content: string;
-  similarity: number;
   text_rank: number;
 };
 type Citation = {
@@ -68,16 +68,32 @@ chatRouter.get("/conversations/:id", async (req, res) => {
   res.json(result);
 });
 
-chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
+chatRouter.post(
+  "/ask",
+  rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    keyGenerator: (req) => authenticatedUserId(req),
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_req, res) =>
+      res.status(429).type("application/problem+json").json({
+        type: "https://virallens.app/problems/rate-limit",
+        title: "Please wait before asking again",
+        status: 429,
+        detail: "You have reached the question limit. Wait a minute and retry.",
+        requestId: res.getHeader("X-Request-Id"),
+      }),
+  }),
+  validateBody(chatSchema),
+  async (req, res) => {
   const userId = authenticatedUserId(req);
   const { documentId, conversationId } = chatSchema.parse(req.body);
   const question = (req.body as { question: string }).question;
-  const [vector] = await embedTexts([question], "query");
-  if (!vector)
-    throw new ProviderError(
-      "The local embedding model returned an unexpected result. Please retry.",
+  const overviewQuestion =
+    /\b(?:what(?:'s| is)? (?:this|the) (?:document|file)|summari[sz]e|overview|what is this about|describe (?:this|the) (?:document|file))\b/i.test(
+      question,
     );
-  const vectorParam = `[${vector.join(",")}]`;
 
   const retrieval = await withUser(userId, async (db) => {
     let conversation = conversationId;
@@ -109,40 +125,36 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
       [conversation, userId],
     );
     const found = await db.query<Hit>(
-      `WITH vector_hits AS (
-         SELECT c.id,c.document_id,d.file_name,c.page_number,c.content,1-(c.embedding <=> $1::vector) AS similarity,
-           row_number() OVER (ORDER BY c.embedding <=> $1::vector) AS rank
-         FROM document_chunks c JOIN documents d ON d.id=c.document_id
-         WHERE c.owner_id=$2 AND d.owner_id=$2 AND d.status='ready' AND d.is_current=true AND c.embedding IS NOT NULL
-           AND ($3::uuid IS NULL OR d.id=$3::uuid)
-         ORDER BY c.embedding <=> $1::vector LIMIT 12
-       ), text_hits AS (
-         SELECT c.id,c.document_id,d.file_name,c.page_number,c.content,ts_rank_cd(c.search_vector,websearch_to_tsquery('english',$4)) AS text_rank,
-           row_number() OVER (ORDER BY ts_rank_cd(c.search_vector,websearch_to_tsquery('english',$4)) DESC) AS rank
-         FROM document_chunks c JOIN documents d ON d.id=c.document_id
-         WHERE c.owner_id=$2 AND d.owner_id=$2 AND d.status='ready' AND d.is_current=true
-           AND ($3::uuid IS NULL OR d.id=$3::uuid) AND c.search_vector @@ websearch_to_tsquery('english',$4)
-         ORDER BY text_rank DESC LIMIT 12
-       ), fused AS (
-         SELECT id,document_id,file_name,page_number,content,MAX(similarity) AS similarity,MAX(text_rank) AS text_rank,
-           SUM(1.0/(60+rank)) AS rrf FROM (
-             SELECT id,document_id,file_name,page_number,content,similarity,0::real AS text_rank,rank FROM vector_hits
-             UNION ALL
-             SELECT id,document_id,file_name,page_number,content,0::real AS similarity,text_rank,rank FROM text_hits
-           ) candidates GROUP BY id,document_id,file_name,page_number,content
-       ) SELECT id,document_id,file_name,page_number,content,similarity,text_rank FROM fused ORDER BY rrf DESC LIMIT 6`,
-      [vectorParam, userId, documentId ?? null, question],
+      `WITH query AS (
+         SELECT websearch_to_tsquery('english',$3) AS terms
+       )
+       SELECT c.id,c.document_id,d.file_name,c.page_number,c.content,
+         ts_rank_cd(c.search_vector,q.terms) AS text_rank
+       FROM document_chunks c
+       JOIN documents d ON d.id=c.document_id
+       CROSS JOIN query q
+       WHERE c.owner_id=$1 AND d.owner_id=$1 AND d.status='ready' AND d.is_current=true
+         AND ($2::uuid IS NULL OR d.id=$2::uuid)
+         AND (c.search_vector @@ q.terms OR $4::boolean)
+       ORDER BY
+         CASE WHEN $4::boolean THEN c.page_number ELSE 0 END ASC,
+         text_rank DESC,
+         c.page_number ASC,
+         c.chunk_index ASC
+       LIMIT 8`,
+      [userId, documentId ?? null, question, overviewQuestion],
     );
     return {
       conversationId: conversation,
       history: history.rows.reverse(),
       hits: found.rows,
+      overviewQuestion,
     };
   });
 
   const viable = retrieval.hits.filter(
-    (hit) => hit.similarity >= 0.15 || hit.text_rank > 0,
-  ).slice(0, 3);
+    (hit) => retrieval.overviewQuestion || hit.text_rank > 0,
+  ).slice(0, 4);
   if (!viable.length) {
     const conversationIdSaved = await withUser(userId, async (db) => {
       await db.query(
@@ -189,11 +201,12 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
     });
   } catch (error) {
     if (error instanceof ProviderError) throw error;
-    throw new ProviderError("The local AI service couldn't answer right now. Your question is safe; please retry.");
+    throw new ProviderError("The AI service couldn't answer right now. Your question is safe; please retry.");
   }
   let responseValue: unknown;
   try {
-    responseValue = JSON.parse(rawResponse);
+    const json = rawResponse.match(/\{[\s\S]*\}/)?.[0] ?? rawResponse;
+    responseValue = JSON.parse(json);
   } catch {
     responseValue = null;
   }
@@ -250,4 +263,5 @@ chatRouter.post("/ask", validateBody(chatSchema), async (req, res) => {
     citations: verifiedCitations,
     abstained,
   });
-});
+  },
+);

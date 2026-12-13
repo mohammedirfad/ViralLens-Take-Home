@@ -1,96 +1,128 @@
-# Permanent deployment
+# Free tier deployment: Vercel + Neon + Inngest
 
-## Recommended setup
+This setup keeps the web app and API online without your laptop. Neon hosts Postgres, Inngest runs PDF processing after the upload request returns, Cloudinary stores private PDFs, and OpenRouter supplies a free hosted chat model. These services have usage limits and free tiers can change. This is suitable for a small demo; it is not a guaranteed production SLA.
 
-Use one Ubuntu VPS with at least **4 vCPU, 8 GB RAM, and 80 GB SSD**. This app runs a Next.js server, an Express API and `pg-boss` worker, PostgreSQL with pgvector, and Ollama. Cloudinary continues to store PDFs. The production Compose setup keeps the database and Ollama private and puts Caddy in front to provide HTTPS.
+## Before you start
 
-Vercel can host the Next.js web app, but it does not replace the persistent API worker, PostgreSQL, or Ollama host. For a first permanent deployment, hosting the entire app on one VPS is the simpler setup. Vercel can be added later for the web app if you also configure the API as a separate reachable service.
+You need the project pushed to a GitHub repository, a Vercel account, and accounts for Neon, Inngest, Cloudinary, and OpenRouter. Start with a test PDF that contains no private/company information. Document excerpts are sent to the configured AI provider to generate answers.
 
-This requires a paid VPS and a domain. The 8 GB plan is a practical starting point for the 1.7B local model plus the application and database; it still uses CPU inference and may take several seconds to answer. More speed or multiple simultaneous users need more CPU/RAM or a GPU host.
+**Company testing note:** Vercel's Hobby plan is for personal, non-commercial use. If this company evaluation counts as business use, ask the company to deploy under its approved Vercel account/plan. Free services also impose request, storage, compute, and execution limits; they can pause, rate-limit, or change their free offerings. Do not promise uninterrupted production service on free tiers.
 
-## 1. Create the server and domain
+## 1. Create the Neon database
 
-1. Create an Ubuntu 24.04 VPS with 4 vCPU and 8 GB RAM. For example, Hetzner's CPX32 listing has 4 vCPU, 8 GB RAM, and 160 GB storage; check the provider's current price and available region before ordering: [Hetzner Cloud](https://www.hetzner.com/european-cloud/).
-2. Add a DNS `A` record for your domain (for example, `virallens.example.com`) pointing to the VPS IPv4 address. Add an `AAAA` record only if you have configured IPv6 on the VPS.
-3. In the VPS firewall, allow inbound SSH (port 22) from your IP where possible, and ports **80 and 443** publicly. Do not expose ports 3000, 4000, 5432, or 11434.
-4. Install Docker Engine and the Compose plugin using Docker's official [Ubuntu installation guide](https://docs.docker.com/engine/install/ubuntu/). Confirm `docker compose version` works.
+1. Sign up at [Neon](https://neon.tech/) and choose **Create project**. Select a region near your expected Vercel region.
+2. Open the project dashboard and use **Connect**. Keep the owner/direct connection string private for the one-time migration. Create a second connection with pooling enabled (the URL usually includes `-pooler`) for the application. Do not paste either URL into chat, GitHub, or frontend settings.
+3. Copy `.env.hosted.example` to a safe local file (do not commit it) and set `DATABASE_ADMIN_URL` to the Neon owner/direct URL and `DATABASE_URL` to the pooled URL for the migration step below.
+4. The deployment uses ordinary PostgreSQL full-text search. It does not require pgvector or an extension install.
 
-## 2. Get the project onto the VPS
+For the strongest separation, create a runtime-only database role in Neon SQL Editor, substituting a unique password and the actual owner role shown in the Neon connection details:
 
-SSH to the VPS from PowerShell, replacing the address with your server's IP:
+```sql
+CREATE ROLE virallens_app LOGIN PASSWORD 'REPLACE_WITH_A_LONG_RANDOM_PASSWORD';
+GRANT CONNECT ON DATABASE neondb TO virallens_app;
+GRANT USAGE ON SCHEMA public TO virallens_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO virallens_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO virallens_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE YOUR_NEON_OWNER IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO virallens_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE YOUR_NEON_OWNER IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO virallens_app;
+```
+
+Replace `neondb` if the database has another name, and replace `YOUR_NEON_OWNER` with the role that will run migrations. In Neon **Connect**, choose `virallens_app` and pooled connection mode to obtain the runtime `DATABASE_URL`. Use the owner direct URL only as `DATABASE_ADMIN_URL` locally. Do not add the owner URL to Vercel.
+
+Run the schema migration from the project root in PowerShell. Set these only in the current terminal session:
 
 ```powershell
-ssh root@YOUR_SERVER_IP
+$env:DATABASE_ADMIN_URL = "YOUR_NEON_OWNER_DIRECT_URL"
+$env:DATABASE_URL = "YOUR_NEON_POOLED_APP_ROLE_URL"
+pnpm.cmd db:migrate
+Remove-Item Env:DATABASE_ADMIN_URL
+Remove-Item Env:DATABASE_URL
 ```
 
-On the VPS, clone the repository and enter it:
+The migration is repeatable. If the runtime role was not created yet, use the owner pooled URL for `DATABASE_URL` for this one-time command. Replace it with the restricted application role URL in Vercel later.
 
-```sh
-git clone https://github.com/mohammedirfad/ViralLens-Take-Home.git
-cd ViralLens-Take-Home
-```
+## 2. Configure Cloudinary
 
-Copy the production environment template and create three different secrets:
+1. Open [Cloudinary Console](https://console.cloudinary.com/) and copy the **Cloud name**, **API Key**, and **API Secret** from the product environment dashboard.
+2. These values become `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the **API** project only.
+3. Keep the API Secret private. Do not create an unsigned upload preset or add any Cloudinary secret to a `NEXT_PUBLIC_` variable.
 
-```sh
-cp .env.production.example .env.production
-openssl rand -hex 32
-openssl rand -hex 32
-openssl rand -hex 32
-nano .env.production
-```
+The browser uploads directly to Cloudinary using API-signed chunk requests. Cloudinary stores authenticated raw assets; the API creates short-lived download URLs for processing.
 
-Paste the three generated values into `POSTGRES_ADMIN_PASSWORD`, `VIRALLENS_APP_PASSWORD`, and `SESSION_SECRET`. Set `DOMAIN` to your real domain, and fill in the three Cloudinary values from your Cloudinary dashboard. Keep `.env.production` private; never commit it.
+## 3. Configure the hosted AI provider
 
-## 3. Start the database and model service
+1. Create an account at [OpenRouter](https://openrouter.ai/), then open [API Keys](https://openrouter.ai/settings/keys) and create a key.
+2. For a no-credit demo, use:
+   - `AI_BASE_URL=https://openrouter.ai/api/v1`
+   - `AI_MODEL=openrouter/free`
+   - `AI_API_KEY=YOUR_OPENROUTER_KEY`
+3. Do not buy credits or choose a paid model if you need to stay within free usage. OpenRouter's free route selects from the available free models, so the exact model and speed can change. Its published free-account limits currently include daily and per-minute request caps; check the [free model list and current limits](https://openrouter.ai/collections/free-models) before the demo.
 
-Run these commands from the repository root on the VPS:
+This removes the Ollama requirement from the hosted deployment. Free hosted model availability and speed are not guaranteed. For confidential company files, use a model/provider that the company has approved; the AI receives retrieved text excerpts, not just the question.
 
-```sh
-docker compose --env-file .env.production -f docker-compose.production.yml up -d postgres ollama
-docker compose --env-file .env.production -f docker-compose.production.yml exec ollama ollama pull qwen3:1.7b
-docker compose --env-file .env.production -f docker-compose.production.yml exec ollama ollama pull nomic-embed-text
-```
+## 4. Configure background PDF jobs with Inngest
 
-The first model download takes time. The model files are stored in a Docker volume and remain across container restarts.
+1. Sign up at [Inngest](https://www.inngest.com/) and create an app named `virallens`.
+2. In the app dashboard, open **Manage > Event Keys** (or the current **Keys** page) and copy the Event Key. Open **Manage > Signing Key** and copy the Signing Key. Keep both secret.
+3. Deploy the API in step 6, then return to Inngest and add/sync the endpoint `https://YOUR_API_PROJECT.vercel.app/api/inngest` in the app's **Sync** settings.
+4. Confirm the endpoint syncs and shows the `ingest-document` and `delete-document` functions. Use the Inngest run view to inspect queued, retrying, and failed PDF jobs.
 
-## 4. Create the schema and launch the site
+The API returns after scheduling a job; the PDF download, text extraction, and indexing happen in Inngest. The current Vercel Function limit is configured to 300 seconds, but free plan limits and PDF memory/processing costs still apply. The app's 100 MB/500-page maximum is a validation ceiling, not a promise that the largest file fits every free-tier execution. Use smaller, text-based PDFs for the company demo.
 
-Run the database migration, then build and start the services:
+## 5. Deploy the web app to Vercel
 
-```sh
-docker compose --env-file .env.production -f docker-compose.production.yml run --build --rm api pnpm --filter @virallens/api db:migrate
-docker compose --env-file .env.production -f docker-compose.production.yml up -d --build
-```
+1. Sign in at [Vercel](https://vercel.com/), choose **Add New > Project**, and import the GitHub repository.
+2. For the first deployment, set **Root Directory** to `apps/web`. Enable the option to include files outside this directory when Vercel offers it (the app imports the shared workspace package).
+3. Under **Environment Variables**, add `API_INTERNAL_URL` with a temporary value such as `https://example.invalid`. This is replaced after the API is deployed. Leave `NEXT_PUBLIC_API_URL` unset.
+4. Deploy. In the project **Settings > Domains**, copy the generated production URL, for example `https://virallens-web.vercel.app`. This is the URL you will share with the company.
 
-Caddy obtains and renews the HTTPS certificate after DNS points to the VPS and ports 80/443 are reachable. Check the startup logs:
+If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile committed so deployments install reproducibly.
 
-```sh
-docker compose --env-file .env.production -f docker-compose.production.yml logs -f api web caddy
-```
+## 6. Deploy the API as its own Vercel project
 
-Open `https://YOUR_DOMAIN`, create an account, upload a small text-based PDF, wait until it says **Ready**, then ask a question and confirm the answer includes page citations. Cloudinary uploads, indexing, chat, citations, and document deletion all use the deployed API, database, and Ollama services.
+1. In Vercel choose **Add New > Project** and import the same repository a second time.
+2. Set **Root Directory** to `apps/api`, and enable **Include source files outside of the Root Directory** so Vercel can access `packages/shared` and workspace configuration. The API exports an Express app from `src/app.ts`; do not use the local `src/server.ts` listener as a Vercel entry point.
+3. In the API project's **Settings > Environment Variables**, add the following for **Production** (and Preview too only if you want preview deployments to work):
 
-## 5. Keep data safe and update the app
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | Neon pooled URL for the restricted `virallens_app` role |
+   | `WEB_ORIGIN` | Exact production web URL from step 5, with no trailing slash |
+   | `SESSION_SECRET` | A new random secret of at least 32 characters |
+   | `COOKIE_SECURE` | `true` |
+   | `CLOUDINARY_CLOUD_NAME` | Cloudinary dashboard value |
+   | `CLOUDINARY_API_KEY` | Cloudinary dashboard value |
+   | `CLOUDINARY_API_SECRET` | Cloudinary dashboard secret |
+   | `AI_BASE_URL` | `https://openrouter.ai/api/v1` |
+   | `AI_API_KEY` | OpenRouter API key |
+   | `AI_MODEL` | `openrouter/free` |
+   | `AI_TIMEOUT_MS` | `45000` |
+   | `INNGEST_EVENT_KEY` | Inngest Event Key |
+   | `INNGEST_SIGNING_KEY` | Inngest Signing Key |
 
-- PostgreSQL and Ollama data use persistent Docker volumes. Do not use `docker compose down -v`; it deletes those volumes.
-- Make a compressed database backup with this command, then schedule it daily and copy the backup to storage outside this VPS:
+   Do not set `DATABASE_ADMIN_URL`, `INNGEST_DEV`, or any `NEXT_PUBLIC_` secret on this production API. Generate a session secret in PowerShell with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
-  ```sh
-  mkdir -p backups
-  docker compose --env-file .env.production -f docker-compose.production.yml exec -T postgres pg_dump -U virallens_admin -d virallens | gzip > "backups/virallens-$(date +%F).sql.gz"
-  ```
+4. Deploy the API. In **Settings > Domains**, copy its production URL, e.g. `https://virallens-api.vercel.app`.
+5. Go to the web Vercel project **Settings > Environment Variables** and set `API_INTERNAL_URL` to that API URL (no trailing slash). Redeploy the web project.
+6. Confirm the API's `WEB_ORIGIN` exactly matches the deployed web origin. If the web URL changes, update `WEB_ORIGIN` in the API project and redeploy the API.
+7. Add the API endpoint to Inngest as described in step 4, then redeploy the API if you changed its environment variables.
 
-  A persistent disk alone does not protect against VPS loss.
-- Keep Cloudinary credentials, database passwords, and `SESSION_SECRET` only in `.env.production`.
-- To deploy updates, run `git pull origin main`, then run the migration command above if the database schema changed, and finish with:
+Vercel installs dependencies from the pnpm workspace lockfile. If the build fails to find `@virallens/shared`, recheck **Root Directory** and the option to include files outside the root. Do not set a custom output directory.
 
-  ```sh
-  docker compose --env-file .env.production -f docker-compose.production.yml up -d --build
-  ```
+## 7. Share and verify the deployment
 
-- Check service status with `docker compose --env-file .env.production -f docker-compose.production.yml ps` and review the logs after updates. Test sign-in, upload/indexing, chat citations, and delete before sharing the site.
+Open the web URL from Vercel **Settings > Domains**. Then:
 
-## About Vercel
+1. Create an account and sign in.
+2. Upload a small text-based PDF (not confidential), wait for the document to show **Ready**, and check its Inngest run succeeded.
+3. Ask a narrow question that the PDF answers. Confirm the answer has a page citation and quoted text.
+4. Delete the test document and verify it disappears from the library and Cloudinary.
+5. If something fails, inspect **Vercel > API project > Logs/Functions**, the Inngest run details, and Cloudinary's Media Library. Never paste API keys or database URLs into public issue reports.
 
-The repository's Next.js app can be deployed separately to Vercel by selecting `apps/web` as the monorepo root; Vercel documents this root-directory workflow for monorepos [here](https://vercel.com/docs/monorepos). Set `API_INTERNAL_URL` in the Vercel project's build environment to the public HTTPS address of the API, leave `NEXT_PUBLIC_API_URL` unset, and set the API's `WEB_ORIGIN` to the Vercel site's exact HTTPS origin. The API, worker, PostgreSQL, and private Ollama service still need a persistent host. The all-in-one VPS setup above is the recommended first deployment.
+## What stays free and what may not
+
+The deployment avoids a paid VPS and a laptop that must stay online. The listed providers currently advertise free tiers, but limits and terms can change. Large PDFs, traffic, extra AI usage, or selecting a paid AI model can exceed free limits. Vercel Hobby is personal/non-commercial; use the company's approved account if the testing is business use. Check each provider's current plan before sharing the link.
+
+The API is stateless and uses a small per-instance database pool. Neon connection pooling helps with serverless connections. Full-text retrieval avoids a separate embedding model and reduces indexing work. Inngest keeps PDF processing out of the request path and retries transient failures. A cold function start or busy free AI route can still add latency.

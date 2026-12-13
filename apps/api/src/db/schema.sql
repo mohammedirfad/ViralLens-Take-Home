@@ -1,4 +1,3 @@
-CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -48,36 +47,15 @@ CREATE TABLE IF NOT EXISTS document_chunks (
   page_number integer NOT NULL CHECK (page_number > 0),
   chunk_index integer NOT NULL,
   content text NOT NULL,
-  embedding vector(768),
   search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE(document_id, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS chunks_owner_doc_idx ON document_chunks(owner_id, document_id);
 CREATE INDEX IF NOT EXISTS chunks_search_idx ON document_chunks USING gin(search_vector);
-DO $$
-DECLARE embedding_type text;
-BEGIN
-  SELECT format_type(attribute.atttypid, attribute.atttypmod)
-  INTO embedding_type
-  FROM pg_attribute attribute
-  WHERE attribute.attrelid = 'document_chunks'::regclass
-    AND attribute.attname = 'embedding'
-    AND NOT attribute.attisdropped;
-
-  IF embedding_type = 'vector(1536)' THEN
-    DROP INDEX IF EXISTS chunks_embedding_idx;
-    ALTER TABLE document_chunks
-      ALTER COLUMN embedding TYPE vector(768) USING NULL::vector(768);
-    UPDATE documents
-    SET status = 'failed',
-        processing_stage = 'failed',
-        failure_message = 'ViralLens now uses a local embedding model. Delete and re-upload this PDF to rebuild its search index.',
-        updated_at = now()
-    WHERE status = 'ready' AND is_current = true;
-  END IF;
-END $$;
-CREATE INDEX IF NOT EXISTS chunks_embedding_idx ON document_chunks USING hnsw(embedding vector_cosine_ops) WHERE embedding IS NOT NULL;
+-- This deployment uses PostgreSQL full-text search instead of model-generated
+-- vectors. Drop legacy vectors if this schema is applied to an older database.
+ALTER TABLE document_chunks DROP COLUMN IF EXISTS embedding;
 
 CREATE TABLE IF NOT EXISTS conversations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
