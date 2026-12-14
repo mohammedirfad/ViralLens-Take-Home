@@ -156,7 +156,8 @@ async function ingest({ documentId, ownerId }: IngestJob) {
           lines.push([]);
           lineY = item.y;
         }
-        lines.at(-1)?.push(item);
+        const currentLine = lines[lines.length - 1];
+        if (currentLine) currentLine.push(item);
       }
       const text = lines
         .map((line) => {
