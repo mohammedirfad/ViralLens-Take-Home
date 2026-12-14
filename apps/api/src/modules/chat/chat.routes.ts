@@ -126,16 +126,32 @@ chatRouter.post(
     );
     const found = await db.query<Hit>(
       `WITH query AS (
-         SELECT websearch_to_tsquery('english',$3) AS terms
+       SELECT
+         websearch_to_tsquery('english',$3) AS terms,
+         to_tsquery(
+           'english',
+           array_to_string(
+             tsvector_to_array(to_tsvector('english',$3)),
+             ' | '
+           )
+         ) AS broad_terms
        )
        SELECT c.id,c.document_id,d.file_name,c.page_number,c.content,
-         ts_rank_cd(c.search_vector,q.terms) AS text_rank
+         CASE
+           WHEN c.search_vector @@ q.terms
+             THEN ts_rank_cd(c.search_vector,q.terms) + 1
+           ELSE ts_rank_cd(c.search_vector,q.broad_terms)
+         END AS text_rank
        FROM document_chunks c
        JOIN documents d ON d.id=c.document_id
        CROSS JOIN query q
        WHERE c.owner_id=$1 AND d.owner_id=$1 AND d.status='ready' AND d.is_current=true
          AND ($2::uuid IS NULL OR d.id=$2::uuid)
-         AND (c.search_vector @@ q.terms OR $4::boolean)
+         AND (
+           c.search_vector @@ q.terms
+           OR c.search_vector @@ q.broad_terms
+           OR $4::boolean
+         )
        ORDER BY
          CASE WHEN $4::boolean THEN c.page_number ELSE 0 END ASC,
          text_rank DESC,
