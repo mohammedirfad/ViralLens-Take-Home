@@ -11,7 +11,12 @@ import {
 type IngestJob = { documentId: string; ownerId: string };
 type DeleteJob = { documentId: string; ownerId: string; objectKey: string };
 
-export const inngest = new Inngest({ id: "virallens" });
+export const inngest = new Inngest({
+  id: "virallens",
+  // Never allow a copied local INNGEST_DEV=1 setting to make a Vercel
+  // production endpoint return unsigned development sync responses.
+  isDev: !process.env.VERCEL && env.INNGEST_DEV === "1",
+});
 
 async function loadPdf(bytes: Uint8Array) {
   // PDF.js 5 evaluates DOMMatrix at module import time in Node. Vercel's
