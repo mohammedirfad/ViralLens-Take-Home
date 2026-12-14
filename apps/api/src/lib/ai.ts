@@ -27,9 +27,11 @@ export async function generateGroundedAnswer(args: {
     );
 
   let response: Response;
+  const providerBaseUrl = env.AI_BASE_URL.replace(/\/$/, "");
+  const isOpenRouter = new URL(providerBaseUrl).host === "openrouter.ai";
   try {
     response = await fetch(
-      `${env.AI_BASE_URL.replace(/\/$/, "")}/chat/completions`,
+      `${providerBaseUrl}/chat/completions`,
       {
         method: "POST",
         headers: {
@@ -42,11 +44,16 @@ export async function generateGroundedAnswer(args: {
         },
         body: JSON.stringify({
           model: env.AI_MODEL,
-          provider: { require_parameters: true },
+          ...(isOpenRouter
+            ? { provider: { require_parameters: true } }
+            : {}),
           response_format: { type: "json_object" },
-          // Keep short document Q&A from spending its whole output budget on
-          // hidden reasoning before it produces the requested answer.
-          reasoning: { enabled: false },
+          ...(isOpenRouter
+            ? // Keep short document Q&A from spending its whole output budget on
+              // hidden reasoning before it produces the requested answer.
+              { reasoning: { enabled: false } }
+            : // Gemini 3 models require some reasoning; minimal keeps it brief.
+              { reasoning_effort: "minimal" }),
           messages: [
             {
               role: "system",

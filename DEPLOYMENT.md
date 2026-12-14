@@ -1,10 +1,10 @@
 # Free tier deployment: Vercel + Neon + Inngest
 
-This setup keeps the web app and API online without your laptop. Neon hosts Postgres, Inngest runs PDF processing after the upload request returns, Cloudinary stores private PDFs, and OpenRouter supplies a free hosted chat model. These services have usage limits and free tiers can change. This is suitable for a small demo; it is not a guaranteed production SLA.
+This setup keeps the web app and API online without your laptop. Neon hosts Postgres, Inngest runs PDF processing after the upload request returns, Cloudinary stores private PDFs, and Google AI Studio supplies a free hosted chat model. These services have usage limits and free tiers can change. This is suitable for a small demo; it is not a guaranteed production SLA.
 
 ## Before you start
 
-You need the project pushed to a GitHub repository, a Vercel account, and accounts for Neon, Inngest, Cloudinary, and OpenRouter. Start with a test PDF that contains no private/company information. Document excerpts are sent to the configured AI provider to generate answers.
+You need the project pushed to a GitHub repository, a Vercel account, and accounts for Neon, Inngest, Cloudinary, and Google AI Studio. Start with a test PDF that contains no private/company information. Document excerpts are sent to the configured AI provider to generate answers.
 
 **Company testing note:** Vercel's Hobby plan is for personal, non-commercial use. If this company evaluation counts as business use, ask the company to deploy under its approved Vercel account/plan. Free services also impose request, storage, compute, and execution limits; they can pause, rate-limit, or change their free offerings. Do not promise uninterrupted production service on free tiers.
 
@@ -53,12 +53,12 @@ The browser uploads directly to Cloudinary using API-signed chunk requests. Clou
 
 ## 3. Configure the hosted AI provider
 
-1. Create an account at [OpenRouter](https://openrouter.ai/), then open [API Keys](https://openrouter.ai/settings/keys) and create a key.
-2. For a no-credit demo, use:
-   - `AI_BASE_URL=https://openrouter.ai/api/v1`
-   - `AI_MODEL=google/gemma-4-26b-a4b-it:free`
-   - `AI_API_KEY=YOUR_OPENROUTER_KEY`
-3. Do not buy credits or choose a paid model if you need to stay within free usage. OpenRouter's free route selects from the available free models, so the exact model and speed can change. Its published free-account limits currently include daily and per-minute request caps; check the [free model list and current limits](https://openrouter.ai/collections/free-models) before the demo.
+1. Open [Google AI Studio API keys](https://aistudio.google.com/apikey) and create a Gemini API key.
+2. In the Vercel **API** project, add the key as `AI_API_KEY` (Production and Preview if needed). Do not paste it into chat, GitHub, or the web project.
+3. Set these values for the API project:
+   - `AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`
+   - `AI_MODEL=gemini-3.1-flash-lite`
+4. Leave billing disabled if you need to stay within the free tier. Check the [Gemini API pricing and quota](https://ai.google.dev/gemini-api/docs/pricing) before your demo; Google applies free-tier limits and availability can change.
 
 This removes the Ollama requirement from the hosted deployment. Free hosted model availability and speed are not guaranteed. For confidential company files, use a model/provider that the company has approved; the AI receives retrieved text excerpts, not just the question.
 
@@ -96,9 +96,9 @@ If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile 
    | `CLOUDINARY_CLOUD_NAME` | Cloudinary dashboard value |
    | `CLOUDINARY_API_KEY` | Cloudinary dashboard value |
    | `CLOUDINARY_API_SECRET` | Cloudinary dashboard secret |
-   | `AI_BASE_URL` | `https://openrouter.ai/api/v1` |
-   | `AI_API_KEY` | OpenRouter API key |
-   | `AI_MODEL` | `google/gemma-4-26b-a4b-it:free` |
+   | `AI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` |
+   | `AI_API_KEY` | Google AI Studio Gemini API key |
+   | `AI_MODEL` | `gemini-3.1-flash-lite` |
    | `AI_TIMEOUT_MS` | `45000` |
    | `INNGEST_EVENT_KEY` | Inngest Event Key |
    | `INNGEST_SIGNING_KEY` | Inngest Signing Key |
