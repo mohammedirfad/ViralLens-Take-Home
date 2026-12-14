@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
 import { ProviderError } from "./errors.js";
+import { logger } from "./logger.js";
 
 function providerMessage(status: number) {
   if (status === 401 || status === 403)
@@ -18,6 +19,7 @@ function providerMessage(status: number) {
 export async function generateGroundedAnswer(args: {
   messages: Array<{ role: "user" | "assistant"; content: string }>;
   evidence: Array<{ ref: string; file: string; page: number; text: string }>;
+  requestId?: string;
 }): Promise<string> {
   if (!env.AI_API_KEY && !env.AI_BASE_URL.startsWith("http://localhost"))
     throw new ProviderError(
@@ -40,6 +42,7 @@ export async function generateGroundedAnswer(args: {
         },
         body: JSON.stringify({
           model: env.AI_MODEL,
+          provider: { require_parameters: true },
           messages: [
             {
               role: "system",
@@ -53,7 +56,7 @@ export async function generateGroundedAnswer(args: {
             },
           ],
           temperature: 0.1,
-          max_tokens: 450,
+          max_completion_tokens: 450,
           stream: false,
         }),
         signal: AbortSignal.timeout(env.AI_TIMEOUT_MS),
@@ -69,7 +72,33 @@ export async function generateGroundedAnswer(args: {
     );
   }
 
-  if (!response.ok) throw new ProviderError(providerMessage(response.status));
+  if (!response.ok) {
+    let providerCode: string | number | undefined;
+    try {
+      const payload: unknown = await response.clone().json();
+      if (typeof payload === "object" && payload !== null && "error" in payload) {
+        const providerError = payload.error;
+        if (typeof providerError === "object" && providerError !== null && "code" in providerError) {
+          const code = providerError.code;
+          if (typeof code === "string" || typeof code === "number")
+            providerCode = code;
+        }
+      }
+    } catch {
+      // Some gateways return a non-JSON error page. Never log its body.
+    }
+    logger.warn(
+      {
+        requestId: args.requestId,
+        providerStatus: response.status,
+        providerCode,
+        model: env.AI_MODEL,
+        providerHost: new URL(env.AI_BASE_URL).host,
+      },
+      "AI provider rejected the completion request",
+    );
+    throw new ProviderError(providerMessage(response.status));
+  }
   try {
     const payload: unknown = await response.json();
     if (

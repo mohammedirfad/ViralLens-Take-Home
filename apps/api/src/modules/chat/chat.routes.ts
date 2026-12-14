@@ -187,6 +187,7 @@ chatRouter.post(
   let rawResponse: string;
   try {
     rawResponse = await generateGroundedAnswer({
+      requestId: String(req.id),
       messages: [
         ...retrieval.history.map((message) => ({
           role: message.role,
