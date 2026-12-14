@@ -56,7 +56,9 @@ export async function generateGroundedAnswer(args: {
             },
           ],
           temperature: 0.1,
-          max_completion_tokens: 450,
+          // Free router models may spend completion tokens on reasoning before
+          // producing the user-facing answer. Leave enough room for both.
+          max_completion_tokens: 800,
           stream: false,
         }),
         signal: AbortSignal.timeout(env.AI_TIMEOUT_MS),
@@ -99,24 +101,80 @@ export async function generateGroundedAnswer(args: {
     );
     throw new ProviderError(providerMessage(response.status));
   }
+  let payload: unknown;
   try {
-    const payload: unknown = await response.json();
-    if (
-      typeof payload !== "object" ||
-      payload === null ||
-      !("choices" in payload) ||
-      !Array.isArray(payload.choices)
-    )
-      throw new Error("Unexpected completion payload");
-    const first = payload.choices[0] as
-      | { message?: { content?: unknown } }
-      | undefined;
-    if (typeof first?.message?.content !== "string")
-      throw new Error("Empty completion");
-    return first.message.content;
+    payload = await response.json();
   } catch {
+    logger.warn(
+      {
+        requestId: args.requestId,
+        model: env.AI_MODEL,
+        providerHost: new URL(env.AI_BASE_URL).host,
+        responseFormat: "invalid_json",
+      },
+      "AI provider returned an unreadable completion payload",
+    );
     throw new ProviderError(
       "The AI provider returned an unreadable answer. Please retry.",
     );
   }
+
+  const choices =
+    typeof payload === "object" && payload !== null && "choices" in payload
+      ? payload.choices
+      : undefined;
+  const first = Array.isArray(choices) ? choices[0] : undefined;
+  const message =
+    typeof first === "object" && first !== null && "message" in first
+      ? first.message
+      : undefined;
+  const content =
+    typeof message === "object" && message !== null && "content" in message
+      ? message.content
+      : undefined;
+
+  let answer: string | undefined;
+  if (typeof content === "string") {
+    answer = content;
+  } else if (Array.isArray(content)) {
+    const text = content
+      .filter(
+        (part): part is { type: "text"; text: string } =>
+          typeof part === "object" &&
+          part !== null &&
+          "type" in part &&
+          part.type === "text" &&
+          "text" in part &&
+          typeof part.text === "string",
+      )
+      .map((part) => part.text)
+      .join("\n")
+      .trim();
+    if (text) answer = text;
+  }
+
+  if (answer?.trim()) return answer.trim();
+
+  const finishReason =
+    typeof first === "object" && first !== null && "finish_reason" in first &&
+    (typeof first.finish_reason === "string" || first.finish_reason === null)
+      ? first.finish_reason
+      : undefined;
+  const hasReasoning =
+    typeof message === "object" && message !== null && "reasoning" in message;
+  logger.warn(
+    {
+      requestId: args.requestId,
+      model: env.AI_MODEL,
+      providerHost: new URL(env.AI_BASE_URL).host,
+      choiceCount: Array.isArray(choices) ? choices.length : 0,
+      finishReason,
+      contentType: Array.isArray(content) ? "array" : typeof content,
+      hasReasoning,
+    },
+    "AI provider returned no readable completion text",
+  );
+  throw new ProviderError(
+    "The AI model returned no readable text. Please retry; if this keeps happening, contact support with the reference ID.",
+  );
 }
