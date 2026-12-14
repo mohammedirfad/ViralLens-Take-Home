@@ -4,7 +4,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
-import helmet from "helmet";
+import * as helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import { serve } from "inngest/express";
 import { env } from "./config/env.js";
@@ -36,7 +36,7 @@ app.use(
   }),
 );
 app.use(
-  helmet({
+  helmet.default({
     crossOriginResourcePolicy: { policy: "same-site" },
     contentSecurityPolicy: false,
   }),
