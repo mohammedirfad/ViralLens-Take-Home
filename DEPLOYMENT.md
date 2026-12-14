@@ -74,7 +74,7 @@ The API returns after scheduling a job; the PDF download, text extraction, and i
 ## 5. Deploy the web app to Vercel
 
 1. Sign in at [Vercel](https://vercel.com/), choose **Add New > Project**, and import the GitHub repository.
-2. For the first deployment, set **Root Directory** to `apps/web`. Enable the option to include files outside this directory when Vercel offers it (the app imports the shared workspace package).
+2. For the first deployment, set **Root Directory** to `apps/web`. Enable **Include source files outside of the Root Directory** so the app can access the shared workspace package. The repository's `apps/web/vercel.json` sets the build command to `pnpm run build`, which compiles `@virallens/shared` before Next.js builds. Leave the Next.js Output Directory at its default.
 3. Under **Environment Variables**, add `API_INTERNAL_URL` with a temporary value such as `https://example.invalid`. This is replaced after the API is deployed. Leave `NEXT_PUBLIC_API_URL` unset.
 4. Deploy. In the project **Settings > Domains**, copy the generated production URL, for example `https://virallens-web.vercel.app`. This is the URL you will share with the company.
 
