@@ -192,12 +192,30 @@ chatRouter.post(
        LIMIT 8`,
       [userId, documentId ?? null, question, overviewQuestion],
     );
+    // Full-text search is lexical, so questions phrased with synonyms can
+    // otherwise look like a genuinely missing answer. When it finds no terms,
+    // give the model a small, deterministic sample of the selected/current
+    // documents. The answer path still requires every citation quote to match
+    // this extracted text before anything is shown as supported.
+    const fallback = found.rowCount
+      ? { rows: [] as Hit[] }
+      : await db.query<Hit>(
+          `SELECT c.id,c.document_id,d.file_name,c.page_number,c.content,0::real AS text_rank
+           FROM document_chunks c
+           JOIN documents d ON d.id=c.document_id
+           WHERE c.owner_id=$1 AND d.owner_id=$1 AND d.status='ready' AND d.is_current=true
+             AND ($2::uuid IS NULL OR d.id=$2::uuid)
+           ORDER BY d.updated_at DESC,c.page_number ASC,c.chunk_index ASC
+           LIMIT 8`,
+          [userId, documentId ?? null],
+        );
     return {
       conversationId: conversation,
       history: history.rows.reverse(),
-      hits: found.rows,
+      hits: found.rowCount ? found.rows : fallback.rows,
       overviewQuestion,
       fileNameQuestion,
+      usedFallback: !found.rowCount,
     };
   });
 
@@ -232,7 +250,7 @@ chatRouter.post(
   }
 
   const viable = retrieval.hits.filter(
-    (hit) => retrieval.overviewQuestion || hit.text_rank > 0,
+    (hit) => retrieval.overviewQuestion || retrieval.usedFallback || hit.text_rank > 0,
   ).slice(0, 4);
   if (!viable.length) {
     const conversationIdSaved = await withUser(userId, async (db) => {
