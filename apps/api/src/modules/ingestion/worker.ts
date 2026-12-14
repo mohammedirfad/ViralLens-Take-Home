@@ -224,9 +224,15 @@ async function ingest({ documentId, ownerId }: IngestJob) {
         const batch = chunks.slice(start, start + 80);
         const values: unknown[] = [];
         const tuples = batch.map((chunk, index) => {
-          const offset = index * 4;
-          values.push(documentId, ownerId, chunk.pageNumber, chunk.content);
-          return `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${start + index})`;
+          const offset = values.length;
+          values.push(
+            documentId,
+            ownerId,
+            chunk.pageNumber,
+            chunk.content,
+            start + index,
+          );
+          return `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5})`;
         });
         await db.query(
           `INSERT INTO document_chunks(document_id,owner_id,page_number,content,chunk_index) VALUES ${tuples.join(",")}`,
