@@ -84,7 +84,8 @@ If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile 
 
 1. In Vercel choose **Add New > Project** and import the same repository a second time.
 2. Set **Root Directory** to `apps/api`, and enable **Include source files outside of the Root Directory** so Vercel can access `packages/shared` and workspace configuration. The API exports an Express app from `src/app.ts`; do not use the local `src/server.ts` listener as a Vercel entry point.
-3. In the API project's **Settings > Environment Variables**, add the following for **Production** (and Preview too only if you want preview deployments to work):
+3. Set **Framework Preset** to **Express**. In **Build and Development Settings**, turn off the custom **Build Command** and **Output Directory** overrides (leave the output directory blank/default). Vercel detects and deploys the TypeScript Express entrypoint directly; running `pnpm run build` here emits `dist/` and can make Vercel search the wrong output directory for `src/app.ts`.
+4. In the API project's **Settings > Environment Variables**, add the following for **Production** (and Preview too only if you want preview deployments to work):
 
    | Variable | Value |
    | --- | --- |
@@ -104,10 +105,10 @@ If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile 
 
    Do not set `DATABASE_ADMIN_URL`, `INNGEST_DEV`, or any `NEXT_PUBLIC_` secret on this production API. Generate a session secret in PowerShell with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
-4. Deploy the API. In **Settings > Domains**, copy its production URL, e.g. `https://virallens-api.vercel.app`.
-5. Go to the web Vercel project **Settings > Environment Variables** and set `API_INTERNAL_URL` to that API URL (no trailing slash). Redeploy the web project.
-6. Confirm the API's `WEB_ORIGIN` exactly matches the deployed web origin. If the web URL changes, update `WEB_ORIGIN` in the API project and redeploy the API.
-7. Add the API endpoint to Inngest as described in step 4, then redeploy the API if you changed its environment variables.
+5. Deploy the API. In **Settings > Domains**, copy its production URL, e.g. `https://virallens-api.vercel.app`.
+6. Go to the web Vercel project **Settings > Environment Variables** and set `API_INTERNAL_URL` to that API URL (no trailing slash). Redeploy the web project.
+7. Confirm the API's `WEB_ORIGIN` exactly matches the deployed web origin. If the web URL changes, update `WEB_ORIGIN` in the API project and redeploy the API.
+8. Add the API endpoint to Inngest as described in step 4, then redeploy the API if you changed its environment variables.
 
 Vercel installs dependencies from the pnpm workspace lockfile. If the build fails to find `@virallens/shared`, recheck **Root Directory** and the option to include files outside the root. Do not set a custom output directory.
 
