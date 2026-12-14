@@ -90,6 +90,10 @@ chatRouter.post(
   const userId = authenticatedUserId(req);
   const { documentId, conversationId } = chatSchema.parse(req.body);
   const question = (req.body as { question: string }).question;
+  const fileNameQuestion =
+    /\b(?:file|document)\s*(?:name|title)\b|\bname\s+of\s+(?:the\s+)?(?:file|document)\b|\bwhat(?:'s| is) the (?:file|document)\b/i.test(
+      question,
+    );
   const overviewQuestion =
     /\b(?:what(?:'s| is)? (?:this|the) (?:document|file)|summari[sz]e|overview|what is this about|describe (?:this|the) (?:document|file))\b/i.test(
       question,
@@ -124,6 +128,34 @@ chatRouter.post(
       "SELECT role,content FROM messages WHERE conversation_id=$1 AND owner_id=$2 AND (role='user' OR citations <> '[]'::jsonb) ORDER BY created_at DESC LIMIT 4",
       [conversation, userId],
     );
+    if (fileNameQuestion) {
+      const documents = await db.query<{
+        id: string;
+        file_name: string;
+      }>(
+        `SELECT id,file_name
+         FROM documents
+         WHERE owner_id=$1 AND status='ready' AND is_current=true
+           AND ($2::uuid IS NULL OR id=$2::uuid)
+         ORDER BY updated_at DESC
+         LIMIT 12`,
+        [userId, documentId ?? null],
+      );
+      return {
+        conversationId: conversation,
+        history: history.rows.reverse(),
+        hits: documents.rows.map((document) => ({
+          id: document.id,
+          document_id: document.id,
+          file_name: document.file_name,
+          page_number: 1,
+          content: `Document file name: ${document.file_name}.`,
+          text_rank: 1,
+        })),
+        overviewQuestion,
+        fileNameQuestion,
+      };
+    }
     const found = await db.query<Hit>(
       `WITH query AS (
        SELECT
@@ -165,8 +197,39 @@ chatRouter.post(
       history: history.rows.reverse(),
       hits: found.rows,
       overviewQuestion,
+      fileNameQuestion,
     };
   });
+
+  if (retrieval.fileNameQuestion && retrieval.hits.length) {
+    const citations: Citation[] = retrieval.hits.map((hit) => ({
+      documentId: hit.document_id,
+      fileName: hit.file_name,
+      pageNumber: hit.page_number,
+      quote: `Document file name: ${hit.file_name}.`,
+    }));
+    const fileNames = citations.map((citation) => citation.fileName);
+    const answer =
+      fileNames.length === 1 && fileNames[0]
+        ? `The file name is “${fileNames[0]}”.`
+        : `Your current documents are: ${fileNames.map((fileName) => `“${fileName}”`).join(", ")}.`;
+    await withUser(userId, async (db) => {
+      await db.query(
+        "INSERT INTO messages(conversation_id,owner_id,role,content) VALUES($1,$2,'user',$3)",
+        [retrieval.conversationId, userId, question],
+      );
+      await db.query(
+        "INSERT INTO messages(conversation_id,owner_id,role,content,citations) VALUES($1,$2,'assistant',$3,$4::jsonb)",
+        [retrieval.conversationId, userId, answer, JSON.stringify(citations)],
+      );
+    });
+    return res.json({
+      conversationId: retrieval.conversationId,
+      answer,
+      citations,
+      abstained: false,
+    });
+  }
 
   const viable = retrieval.hits.filter(
     (hit) => retrieval.overviewQuestion || hit.text_rank > 0,
