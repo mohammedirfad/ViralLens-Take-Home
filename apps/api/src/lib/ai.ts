@@ -43,6 +43,7 @@ export async function generateGroundedAnswer(args: {
         body: JSON.stringify({
           model: env.AI_MODEL,
           provider: { require_parameters: true },
+          response_format: { type: "json_object" },
           messages: [
             {
               role: "system",
