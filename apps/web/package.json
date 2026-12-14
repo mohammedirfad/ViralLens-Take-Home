@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
+    "build": "pnpm --filter @virallens/shared build && next build",
     "start": "next start --hostname 0.0.0.0 --port 3000"
   },
   "dependencies": {

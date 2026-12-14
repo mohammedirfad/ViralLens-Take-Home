@@ -84,7 +84,7 @@ If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile 
 
 1. In Vercel choose **Add New > Project** and import the same repository a second time.
 2. Set **Root Directory** to `apps/api`, and enable **Include source files outside of the Root Directory** so Vercel can access `packages/shared` and workspace configuration. The API exports an Express app from `src/app.ts`; do not use the local `src/server.ts` listener as a Vercel entry point.
-3. Set **Framework Preset** to **Express**. In **Build and Development Settings**, turn off the custom **Build Command** and **Output Directory** overrides (leave the output directory blank/default). Vercel detects and deploys the TypeScript Express entrypoint directly; running `pnpm run build` here emits `dist/` and can make Vercel search the wrong output directory for `src/app.ts`.
+3. Set **Framework Preset** to **Express**. The API's build command must run `pnpm run build`; the API package script compiles `@virallens/shared` and then type-checks/emits the API. Let Vercel detect this script, or set that exact command as an override. Leave **Output Directory** blank/default; do not set it to `dist` or `N/A`. Vercel uses `src/app.ts` as the Express entrypoint while the compiled shared package supplies runtime Zod schemas.
 4. In the API project's **Settings > Environment Variables**, add the following for **Production** (and Preview too only if you want preview deployments to work):
 
    | Variable | Value |
