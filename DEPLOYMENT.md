@@ -56,7 +56,7 @@ The browser uploads directly to Cloudinary using API-signed chunk requests. Clou
 1. Create an account at [OpenRouter](https://openrouter.ai/), then open [API Keys](https://openrouter.ai/settings/keys) and create a key.
 2. For a no-credit demo, use:
    - `AI_BASE_URL=https://openrouter.ai/api/v1`
-   - `AI_MODEL=meta/muse-ember-1.1:free`
+   - `AI_MODEL=google/gemma-4-26b-a4b-it:free`
    - `AI_API_KEY=YOUR_OPENROUTER_KEY`
 3. Do not buy credits or choose a paid model if you need to stay within free usage. OpenRouter's free route selects from the available free models, so the exact model and speed can change. Its published free-account limits currently include daily and per-minute request caps; check the [free model list and current limits](https://openrouter.ai/collections/free-models) before the demo.
 
@@ -98,7 +98,7 @@ If Vercel asks about the package manager, select pnpm. Keep the repo's lockfile 
    | `CLOUDINARY_API_SECRET` | Cloudinary dashboard secret |
    | `AI_BASE_URL` | `https://openrouter.ai/api/v1` |
    | `AI_API_KEY` | OpenRouter API key |
-   | `AI_MODEL` | `meta/muse-ember-1.1:free` |
+   | `AI_MODEL` | `google/gemma-4-26b-a4b-it:free` |
    | `AI_TIMEOUT_MS` | `45000` |
    | `INNGEST_EVENT_KEY` | Inngest Event Key |
    | `INNGEST_SIGNING_KEY` | Inngest Signing Key |

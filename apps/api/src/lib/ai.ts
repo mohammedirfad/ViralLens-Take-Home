@@ -44,6 +44,9 @@ export async function generateGroundedAnswer(args: {
           model: env.AI_MODEL,
           provider: { require_parameters: true },
           response_format: { type: "json_object" },
+          // Keep short document Q&A from spending its whole output budget on
+          // hidden reasoning before it produces the requested answer.
+          reasoning: { enabled: false },
           messages: [
             {
               role: "system",
@@ -152,6 +155,10 @@ export async function generateGroundedAnswer(args: {
       .join("\n")
       .trim();
     if (text) answer = text;
+  } else if (typeof content === "object" && content !== null) {
+    // Some OpenAI-compatible gateways return structured JSON directly in
+    // message.content instead of serializing it into a string.
+    answer = JSON.stringify(content);
   }
 
   if (answer?.trim()) return answer.trim();
@@ -171,6 +178,10 @@ export async function generateGroundedAnswer(args: {
       choiceCount: Array.isArray(choices) ? choices.length : 0,
       finishReason,
       contentType: Array.isArray(content) ? "array" : typeof content,
+      contentKeys:
+        typeof content === "object" && content !== null
+          ? Object.keys(content).slice(0, 8)
+          : undefined,
       hasReasoning,
     },
     "AI provider returned no readable completion text",
