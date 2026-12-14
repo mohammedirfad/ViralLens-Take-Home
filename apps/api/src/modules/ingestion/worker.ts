@@ -1,5 +1,4 @@
 import { Inngest } from "inngest";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createHash } from "node:crypto";
 import { env } from "../../config/env.js";
 import { withUser } from "../../db/pool.js";
@@ -13,6 +12,20 @@ type IngestJob = { documentId: string; ownerId: string };
 type DeleteJob = { documentId: string; ownerId: string; objectKey: string };
 
 export const inngest = new Inngest({ id: "virallens" });
+
+async function loadPdf(bytes: Uint8Array) {
+  // PDF.js 5 evaluates DOMMatrix at module import time in Node. Vercel's
+  // runtime does not provide DOM canvas globals, so load the native polyfill
+  // before importing PDF.js. Keep both imports lazy so ordinary API requests
+  // don't load the PDF parser or its native canvas binary.
+  const canvas = await import("@napi-rs/canvas");
+  const globals = globalThis as unknown as Record<string, unknown>;
+  globals.DOMMatrix ??= canvas.DOMMatrix;
+  globals.ImageData ??= canvas.ImageData;
+  globals.Path2D ??= canvas.Path2D;
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  return getDocument({ data: bytes, useSystemFonts: true }).promise;
+}
 
 function getIngestionFailureMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "";
@@ -118,10 +131,7 @@ async function ingest({ documentId, ownerId }: IngestJob) {
         )
         .then(() => undefined),
     );
-    const pdf = await getDocument({
-      data: new Uint8Array(bytes),
-      useSystemFonts: true,
-    }).promise;
+    const pdf = await loadPdf(new Uint8Array(bytes));
     if (pdf.numPages > env.MAX_PDF_PAGES)
       throw new Error(
         `This PDF has ${pdf.numPages} pages. The current limit is ${env.MAX_PDF_PAGES} pages.`,

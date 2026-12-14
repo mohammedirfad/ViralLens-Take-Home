@@ -9,6 +9,7 @@
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@virallens/shared": "workspace:*",
     "argon2": "^0.44.0",
     "cloudinary": "^2.11.0",
