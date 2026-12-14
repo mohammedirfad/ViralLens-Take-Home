@@ -2,9 +2,9 @@ import "./lib/request.js";
 import { randomUUID } from "node:crypto";
 import cookieParser from "cookie-parser";
 import cors from "cors";
-import express from "express";
+import express, { type RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
-import * as helmet from "helmet";
+import helmet, { type HelmetOptions } from "helmet";
 import { pinoHttp } from "pino-http";
 import { serve } from "inngest/express";
 import { env } from "./config/env.js";
@@ -19,6 +19,12 @@ import { documentsRouter } from "./modules/documents/documents.routes.js";
 import { functions, inngest } from "./modules/ingestion/worker.js";
 
 const app = express();
+// Helmet 8's ESM default is callable at runtime. TypeScript in Vercel's
+// framework build can resolve its CJS declaration as a module namespace, so
+// make that interop boundary explicit while retaining Helmet's option types.
+const applyHelmet = helmet as unknown as (
+  options: HelmetOptions,
+) => RequestHandler;
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(addRequestId);
@@ -36,7 +42,7 @@ app.use(
   }),
 );
 app.use(
-  helmet.default({
+  applyHelmet({
     crossOriginResourcePolicy: { policy: "same-site" },
     contentSecurityPolicy: false,
   }),
