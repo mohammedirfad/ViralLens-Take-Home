@@ -28,6 +28,11 @@ async function loadPdf(bytes: Uint8Array) {
   globals.DOMMatrix ??= canvas.DOMMatrix;
   globals.ImageData ??= canvas.ImageData;
   globals.Path2D ??= canvas.Path2D;
+  // PDF.js chooses a worker by a relative URL in its own module. Vercel's
+  // function tracer cannot follow that computed URL, so import the worker
+  // explicitly. In Node this registers the in-process WorkerMessageHandler
+  // used by PDF.js's fake worker and makes the module part of the bundle.
+  await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
   return getDocument({ data: bytes, useSystemFonts: true }).promise;
 }
